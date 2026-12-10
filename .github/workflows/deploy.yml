@@ -21,8 +21,12 @@ permissions:
 jobs:
   detect:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       workers: ${{ steps.detect.outputs.workers }}
+      type: ${{ steps.title.outputs.type }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,18 +39,50 @@ jobs:
           WORKER: ${{ inputs.worker }}
           BEFORE: ${{ github.event.before }}
 
+      # Squash merges carry the PR title as the commit subject; a manual run releases nothing.
+      - id: title
+        name: pr-title-check
+        if: github.event_name == 'push'
+        uses: Kings-Platform/KingsActions/actions/pr-title-check@v2
+        with:
+          title: ${{ github.event.head_commit.message }}
+          sha: ${{ github.sha }}
+          required: 'false'
+
   deploy:
     needs: detect
     if: needs.detect.outputs.workers != '[]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
     strategy:
       fail-fast: false
       matrix:
         worker: ${{ fromJSON(needs.detect.outputs.workers) }}
+    env:
+      RELEASE: ${{ contains(fromJSON('["major", "minor", "patch"]'), needs.detect.outputs.type) }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - id: suffix
+        name: Release suffix
+        run: echo "suffix=$(python3 .github/scripts/worker_release.py suffix "$WORKER")" >> "$GITHUB_OUTPUT"
+        env:
+          WORKER: ${{ matrix.worker }}
+
+      - id: version
+        name: version-bump
+        if: env.RELEASE == 'true'
+        uses: Kings-Platform/KingsActions/actions/version-bump@v2
+        with:
+          bump: ${{ needs.detect.outputs.type }}
+          tag-suffix: ${{ steps.suffix.outputs.suffix }}
+          sha: ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - uses: actions/setup-node@v7
         with:
@@ -60,12 +96,16 @@ jobs:
           WEBHOOK_DISPATCH_TARGETS: ${{ vars.WEBHOOK_DISPATCH_TARGETS }}
           WEBHOOK_DISPATCH_NOTION_PR_PROPERTY: ${{ vars.WEBHOOK_DISPATCH_NOTION_PR_PROPERTY }}
           WORKER: ${{ matrix.worker }}
+          VERSION: ${{ steps.version.outputs.version && format('{0}{1}', steps.version.outputs.version, steps.suffix.outputs.suffix) || '' }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::notice::Cloudflare secrets are not set; skipping the deploy of $WORKER"
-            exit 0
+            echo "::error::Cloudflare secrets are not set; $WORKER was not deployed"
+            exit 1
           fi
           args=()
+          if [ -n "$VERSION" ]; then
+            args+=(--var "VERSION:$VERSION" --message "$WORKER $VERSION")
+          fi
           case "$WORKER" in
             webhook-dispatch)
               args+=(--var "TARGETS:$WEBHOOK_DISPATCH_TARGETS")
@@ -74,3 +114,47 @@ jobs:
           esac
           npm ci --no-audit --no-fund
           npx wrangler deploy "${args[@]}"
+
+      # Only after a successful deploy: the tagged version is always the live one.
+      - name: release-publish
+        if: env.RELEASE == 'true'
+        uses: Kings-Platform/KingsActions/actions/git/release-publish@v2
+        with:
+          version: ${{ steps.version.outputs.version }}
+          tag-suffix: ${{ steps.suffix.outputs.suffix }}
+          target: ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  releases-file:
+    needs: [detect, deploy]
+    if: always() && contains(fromJSON('["major", "minor", "patch"]'), needs.detect.outputs.type)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7  # zizmor: ignore[artipacked] commit-bot pushes with these credentials
+        with:
+          ref: main
+
+      - uses: actions/checkout@v7
+        with:
+          repository: Kings-Platform/KingsActions
+          ref: v2
+          path: .kings-actions
+          persist-credentials: false
+
+      # One row per worker released on this commit; the action itself takes one component per call.
+      - name: Update RELEASES.md
+        run: |
+          python3 .github/scripts/worker_release.py released "$SHA" | sort -u | while read -r worker tag; do
+            RELEASE_NAME="$worker" RELEASE_VERSION="$tag" python3 .kings-actions/actions/releases-file/releases_file.py
+          done
+          rm -rf .kings-actions
+        env:
+          SHA: ${{ github.sha }}
+
+      - name: commit-bot
+        uses: Kings-Platform/KingsActions/actions/git/commit-bot@v2
+        with:
+          message: 'chore: update RELEASES.md [skip ci]'

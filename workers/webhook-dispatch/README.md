@@ -31,6 +31,7 @@ flowchart LR
 | `GITHUB_TOKEN` | secret | Fine-grained PAT with **Actions: write** (read-only metadata is implied), restricted to the target repos |
 | `WEBHOOK_SECRET` | secret | Random string shared with the webhook source |
 | `NOTION_TOKEN` | secret | Optional, targeted re-run only: Notion integration token, read content only, shared with the database only |
+| `VERSION` | var | Set by the deploy on a release (e.g. `1.1.0-wd`); returned in the `X-Worker-Version` header |
 | `NOTION_PR_PROPERTY` | var | Optional, targeted re-run only: name of the page's URL property that holds the pull request link |
 
 The target workflow needs `workflow_dispatch:` in its `on:`.

@@ -20,6 +20,7 @@ shared across projects. One folder per worker, each one deployed on its own.
 - [Workers](#workers)
 - [How to add a worker](#how-to-add-a-worker)
 - [How deploy works](#how-deploy-works)
+- [Versions](#versions)
 - [Validation](#validation)
 - [Author](#author)
 
@@ -36,21 +37,23 @@ shared across projects. One folder per worker, each one deployed on its own.
 |---|---|
 | `workers/<name>/` | One worker: `src/`, `test/`, `wrangler.toml`, `package.json` and its own README |
 | `shared/` | Helpers reused by more than one worker. Not created until a second worker needs one |
-| `.github/workflows/` | `validate.yml` (tests, actionlint, zizmor) and `deploy.yml` (deploys the changed workers) |
+| `.github/workflows/` | `validate.yml` (tests, actionlint, zizmor), `pr-title.yml` (release type in the title), `labels.yml` (one label per worker) and `deploy.yml` (deploys and releases the changed workers) |
+| `RELEASES.md` | Current release of each worker, updated by the deploy |
 | `.github/scripts/` | Scripts used by the workflows |
 
 ## Workers
 
-| Worker | What it does |
-|---|---|
-| [webhook-dispatch](workers/webhook-dispatch/README.md) | Authenticates any `POST` by a shared header and dispatches the configured GitHub workflows |
+| Worker | Suffix | What it does |
+|---|---|---|
+| [webhook-dispatch](workers/webhook-dispatch/README.md) | `wd` | Authenticates any `POST` by a shared header and dispatches the configured GitHub workflows |
 
 ## How to add a worker
 
 1. Create `workers/<name>/` with `src/index.js`, `test/*.test.js`, `wrangler.toml` (`name` = folder name, no `account_id`), `package.json` and a README.
+   Pick a short release suffix (2-6 lowercase letters or digits, unique in the repo) and set it as `"releaseSuffix"` in `package.json`, then add the worker's label to [`.github/labeler.yml`](.github/labeler.yml).
 2. Keep configuration out of the code: non-secret values are `[vars]`, secrets are set with `npx wrangler secret put`.
 3. If the worker needs a non-secret value at deploy time, add a repo Variable named `<WORKER_NAME>_<VAR>` and map it in the deploy step of [`deploy.yml`](.github/workflows/deploy.yml).
-4. Open a PR with a `release:*` label; `validate` runs the new tests on its own.
+4. Open a PR titled `[CARD-1][MINOR] Title` (see [Versions](#versions)); `validate` runs the new tests on its own.
 
 When a second worker needs the same helper, move it to `shared/` then, not before.
 
@@ -67,8 +70,23 @@ lists the worker folders touched by the push, and each one is deployed in its ow
 | `CLOUDFLARE_ACCOUNT_ID` | repo secret | Cloudflare account id |
 | `WEBHOOK_DISPATCH_TARGETS` | repo variable | `TARGETS` of `webhook-dispatch` |
 
-Without the two secrets the deploy is skipped with a notice, it does not fail. There are no release
-tags: workers are deployed, not consumed by reference.
+Without the two secrets the deploy fails, so no version is tagged for code that is not live.
+
+## Versions
+
+Each worker has its own version, tagged `<major>.<minor>.<patch>-<suffix>` (e.g. `1.1.0-wd`): the
+number comes first, which every tool accepts, and the suffix keeps one sequence per worker.
+
+- The PR title carries the release type: `[CARD-1][MINOR] Title`, with `MAJOR`, `MINOR`, `PATCH` or
+  `NONE` (the card bracket is optional). The label `no-version` also means no release. `pr-title.yml`
+  checks it on every PR.
+- On merge, each changed worker is deployed and, only when its deploy succeeded, gets its next
+  version as a tag and a GitHub release with the PR body as notes. A PR that changes two workers
+  bumps both, each in its own sequence; one that changes no worker releases nothing.
+- The live version answers in the `X-Worker-Version` header, and the Cloudflare deployment message
+  names it.
+- [`RELEASES.md`](RELEASES.md) keeps the current release of each worker; the deploy updates it with a
+  single bot commit (`releases-file` of KingsActions).
 
 ## Validation
 

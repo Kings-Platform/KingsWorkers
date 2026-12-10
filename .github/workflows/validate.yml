@@ -28,6 +28,9 @@ jobs:
       - name: Worker tests
         run: node --test workers/*/test/*.test.js
 
+      - name: Release suffixes
+        run: python3 .github/scripts/worker_release.py check
+
   actionlint:
     runs-on: ubuntu-latest
     steps:
@@ -43,6 +46,6 @@ jobs:
   zizmor:
     permissions:
       contents: read
-    uses: Kings-Platform/KingsActions/.github/workflows/workflow-audit.yml@v1
+    uses: Kings-Platform/KingsActions/.github/workflows/workflow-audit.yml@v2
     with:
       min-severity: low

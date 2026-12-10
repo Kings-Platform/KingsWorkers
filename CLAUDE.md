@@ -16,13 +16,15 @@
 
 ## Versionamento
 
-- **Sem tags de release:** worker é deployado, não consumido por referência. O deploy é o merge na `main`.
-- Todo PR leva label: `release:major`, `release:minor`, `release:patch` ou `no-release`. Mais de um `release:*` é erro. As labels só classificam a mudança.
+- **Uma versão por worker**, tag `x.y.z-<sigla>` (ex.: `1.1.0-wd`): número primeiro (tem ferramenta que trava com tag que não começa por número), sigla curta no `"releaseSuffix"` do `package.json` do worker. Sem tag major móvel: worker é deployado, não consumido por referência.
+- O tipo vem do **título do PR**: `[KTK-1][MINOR] Título` (card opcional), `MAJOR|MINOR|PATCH|NONE`, ou label `no-version`. O deploy do merge cria a tag e a release só depois do deploy dar certo.
+- Cada worker tem uma label com a sigla (`.github/labeler.yml`), colocada sozinha no PR.
+- **Convenção:** repo com várias coisas versionadas → tags `x.y.z-<sigla>` + `RELEASES.md` na raiz, atualizado pela action `releases-file` do KingsActions. Se o fluxo da main já faz um commit de bot, o `RELEASES.md` entra no **mesmo** commit — nunca dois commits de bot na main.
 
 ## Git
 
 - Trunk-based: branch curta a partir do `main`, PR pra `main`.
 - Commit e PR em inglês, curtos e diretos.
-- A IA abre o PR e mergeia sozinha (squash, apaga o branch) quando a label é `release:minor`,
-  `release:patch` ou `no-release`. **`release:major` só com aprovação do Gui.**
+- A IA abre o PR e mergeia sozinha (squash, apaga o branch) quando o tipo é `MINOR`, `PATCH` ou
+  `NONE`. **`MAJOR` só com aprovação do Gui.**
 - Nunca rodar `wrangler login` nem `wrangler deploy` local pela IA: o deploy é do CI.
