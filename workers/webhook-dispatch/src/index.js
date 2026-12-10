@@ -143,33 +143,40 @@ const json = (body, status) =>
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (request.method !== "POST" || url.pathname !== "/") {
-      return json({ error: "method not allowed" }, 405);
-    }
-    if (!safeEqual(request.headers.get("X-Webhook-Secret"), env.WEBHOOK_SECRET) || !env.WEBHOOK_SECRET) {
-      return json({ error: "unauthorized" }, 401);
-    }
-    const length = Number(request.headers.get("Content-Length") ?? 0);
-    if (length > MAX_BODY_BYTES) return json({ error: "payload too large" }, 413);
-
-    const targets = parseTargets(env.TARGETS);
-    const targeted = await targetedRerun(request, env, targets).catch((err) => {
-      console.log(JSON.stringify({ fallback: err.message }));
-      return null;
-    });
-    if (targeted) return json({ results: [targeted] }, 200);
-
-    const results = await Promise.all(
-      targets.map(async (target) => {
-        const result = target.error
-          ? { status: "failed", detail: target.error }
-          : await dispatch(target, env.GITHUB_TOKEN).catch((err) => ({ status: "failed", detail: err.message }));
-        console.log(JSON.stringify({ target: target.entry, ...result }));
-        return { target: target.entry, ...result };
-      }),
-    );
-    const failed = results.some((r) => r.status !== "dispatched");
-    return json({ results }, failed ? 502 : 200);
+    const response = await handle(request, env);
+    // Tells which release is actually live, not just which one was tagged.
+    if (env.VERSION) response.headers.set("X-Worker-Version", env.VERSION);
+    return response;
   },
 };
+
+async function handle(request, env) {
+  const url = new URL(request.url);
+  if (request.method !== "POST" || url.pathname !== "/") {
+    return json({ error: "method not allowed" }, 405);
+  }
+  if (!safeEqual(request.headers.get("X-Webhook-Secret"), env.WEBHOOK_SECRET) || !env.WEBHOOK_SECRET) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const length = Number(request.headers.get("Content-Length") ?? 0);
+  if (length > MAX_BODY_BYTES) return json({ error: "payload too large" }, 413);
+
+  const targets = parseTargets(env.TARGETS);
+  const targeted = await targetedRerun(request, env, targets).catch((err) => {
+    console.log(JSON.stringify({ fallback: err.message }));
+    return null;
+  });
+  if (targeted) return json({ results: [targeted] }, 200);
+
+  const results = await Promise.all(
+    targets.map(async (target) => {
+      const result = target.error
+        ? { status: "failed", detail: target.error }
+        : await dispatch(target, env.GITHUB_TOKEN).catch((err) => ({ status: "failed", detail: err.message }));
+      console.log(JSON.stringify({ target: target.entry, ...result }));
+      return { target: target.entry, ...result };
+    }),
+  );
+  const failed = results.some((r) => r.status !== "dispatched");
+  return json({ results }, failed ? 502 : 200);
+}

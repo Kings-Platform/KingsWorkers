@@ -1,0 +1,4 @@
+# One label per worker, named after its releaseSuffix.
+wd:
+  - changed-files:
+      - any-glob-to-any-file: workers/webhook-dispatch/**

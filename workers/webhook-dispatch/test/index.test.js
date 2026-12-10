@@ -153,3 +153,8 @@ test("pageIdFrom and parsePrUrl", () => {
   assert.deepEqual(parsePrUrl("https://github.com/o/r/pull/12/files"), { owner: "o", repo: "r", number: 12 });
   assert.equal(parsePrUrl("https://evil.com/o/r/pull/1"), null);
 });
+
+test("reports the live version in X-Worker-Version when VERSION is set", async () => {
+  assert.equal((await call({ body: "{}" }, { ...env, VERSION: "1.1.0-wd" })).headers.get("X-Worker-Version"), "1.1.0-wd");
+  assert.equal((await call({ body: "{}" })).headers.get("X-Worker-Version"), null);
+});
