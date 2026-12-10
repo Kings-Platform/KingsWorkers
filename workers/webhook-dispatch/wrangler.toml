@@ -2,6 +2,12 @@ name = "webhook-dispatch"
 main = "src/index.js"
 compatibility_date = "2026-06-01"
 
+# Keeps the console.log lines (one per call) readable in the dashboard.
+[observability]
+enabled = true
+
 [vars]
 # Comma or newline separated: owner/repo:workflow-file.yml@ref (ref optional)
 TARGETS = ""
+# Optional: name of the Notion URL property holding the pull request (see README, targeted re-run)
+NOTION_PR_PROPERTY = ""

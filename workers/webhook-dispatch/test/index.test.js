@@ -1,6 +1,6 @@
-import { test, beforeEach, afterEach } from "node:test";
+import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import worker, { safeEqual, parseTargets } from "../src/index.js";
+import worker, { safeEqual, parseTargets, pageIdFrom, parsePrUrl } from "../src/index.js";
 
 const env = { WEBHOOK_SECRET: "s3cret", GITHUB_TOKEN: "tok", TARGETS: "o/r:w.yml@main" };
 const realFetch = globalThis.fetch;
@@ -85,4 +85,71 @@ test("a thrown fetch is reported as a failed target", async () => {
   mockFetch(() => { throw new Error("network"); });
   const res = await call();
   assert.equal(res.status, 502);
+});
+
+describe("targeted re-run from a Notion page", () => {
+  const PAGE = "4328775d85658130b8bcdd90a164d72f";
+  const nenv = { ...env, TARGETS: "o/r:pre-merge.yml@main", NOTION_TOKEN: "ntok", NOTION_PR_PROPERTY: "PR" };
+  const run = (id, sha, extra = {}) => ({ id, head_sha: sha, status: "completed", conclusion: "failure", pull_requests: [{ number: 7 }], ...extra });
+
+  function github({ prUrl = "https://github.com/o/r/pull/7", runs, rerunStatus = 201, notionStatus = 200 } = {}) {
+    mockFetch((url) => {
+      if (url.startsWith("https://api.notion.com/")) {
+        return new Response(JSON.stringify({ properties: { PR: { type: "url", url: prUrl } } }), { status: notionStatus });
+      }
+      if (url.includes("/runs?")) return new Response(JSON.stringify({ workflow_runs: runs }), { status: 200 });
+      if (url.endsWith("/rerun")) return new Response(null, { status: rerunStatus });
+      return new Response(null, { status: 204 });
+    });
+  }
+  const notionCall = (body = { data: { id: "4328775d-8565-8130-b8bc-dd90a164d72f" } }) =>
+    call({ body: JSON.stringify(body) }, nenv);
+  const urls = () => calls.map((c) => c.url);
+
+  test("re-runs every non-cancelled run of the PR's latest head commit and dispatches nothing", async () => {
+    github({ runs: [run(1, "old"), run(5, "new"), run(4, "new", { conclusion: "success" }), run(6, "new", { conclusion: "cancelled" }),
+      { ...run(9, "x"), pull_requests: [{ number: 8 }] }] });
+    const res = await notionCall();
+    assert.equal(res.status, 200);
+    assert.deepEqual((await res.json()).results[0].runs, [5, 4]);
+    assert.ok(urls()[0].endsWith(`/pages/${PAGE}`));
+    assert.deepEqual(urls().filter((u) => u.endsWith("/rerun")).sort(),
+      ["https://api.github.com/repos/o/r/actions/runs/4/rerun", "https://api.github.com/repos/o/r/actions/runs/5/rerun"]);
+    assert.ok(!urls().some((u) => u.endsWith("/dispatches")));
+  });
+
+  test("does nothing while a run of the head commit is in progress", async () => {
+    github({ runs: [run(5, "new"), run(6, "new", { status: "in_progress", conclusion: null })] });
+    const body = await (await notionCall()).json();
+    assert.equal(body.results[0].status, "in progress");
+    assert.ok(!urls().some((u) => u.endsWith("/rerun") || u.endsWith("/dispatches")));
+  });
+
+  const fallsBack = async (setup, body) => {
+    setup();
+    const res = await notionCall(body);
+    assert.equal(res.status, 200);
+    assert.ok(urls().some((u) => u.endsWith("/actions/workflows/pre-merge.yml/dispatches")));
+  };
+  test("falls back to dispatch without a page id", () => fallsBack(() => github({ runs: [] }), { hello: 1 }));
+  test("falls back to dispatch when the page has no PR URL", () => fallsBack(() => github({ prUrl: null, runs: [] })));
+  test("falls back to dispatch when the PR repo is not a target", () => fallsBack(() => github({ prUrl: "https://github.com/evil/r/pull/7", runs: [run(5, "a")] })));
+  test("falls back to dispatch when the page cannot be read", () => fallsBack(() => github({ notionStatus: 404, runs: [] })));
+  test("falls back to dispatch when the PR has no run", () => fallsBack(() => github({ runs: [] })));
+  test("falls back to dispatch when a re-run is refused", () => fallsBack(() => github({ runs: [run(5, "a")], rerunStatus: 403 })));
+
+  test("without the Notion settings the body is not read", async () => {
+    github({ runs: [] });
+    await call({ body: JSON.stringify({ data: { id: PAGE } }) });
+    assert.ok(!urls().some((u) => u.startsWith("https://api.notion.com/")));
+  });
+});
+
+test("pageIdFrom and parsePrUrl", () => {
+  assert.equal(pageIdFrom({ data: { id: "4328775D-8565-8130-b8bc-dd90a164d72f" } }), "4328775d85658130b8bcdd90a164d72f");
+  assert.equal(pageIdFrom({ id: "nope" }), null);
+  assert.equal(pageIdFrom(null), null);
+  assert.deepEqual(parsePrUrl("https://github.com/o/r/pull/12"), { owner: "o", repo: "r", number: 12 });
+  assert.deepEqual(parsePrUrl("https://github.com/o/r/pull/12/files"), { owner: "o", repo: "r", number: 12 });
+  assert.equal(parsePrUrl("https://evil.com/o/r/pull/1"), null);
 });

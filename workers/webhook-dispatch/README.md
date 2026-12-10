@@ -5,8 +5,10 @@ It is service-agnostic: whatever can send a `POST` with a custom header (a Notio
 form, a monitoring alert, a script) can trigger the configured workflows within seconds, instead of
 waiting for a `schedule`.
 
-The Worker never reads the request body: its shape differs per service and is not trusted. It only
-authenticates the call and fans out; the dispatched workflow re-reads whatever it needs itself.
+By default the Worker never reads the request body: its shape differs per service and is not
+trusted. It only authenticates the call and fans out; the dispatched workflow re-reads whatever it
+needs itself. The optional [targeted re-run](#targeted-re-run-from-a-notion-page) reads a single
+page id from the body, and only to look that page up with its own token.
 
 ## How it works
 
@@ -28,6 +30,8 @@ flowchart LR
 | `TARGETS` | var | Comma or newline separated `owner/repo:workflow-file.yml@ref`. `@ref` is optional: the repo default branch is used |
 | `GITHUB_TOKEN` | secret | Fine-grained PAT with **Actions: write** (read-only metadata is implied), restricted to the target repos |
 | `WEBHOOK_SECRET` | secret | Random string shared with the webhook source |
+| `NOTION_TOKEN` | secret | Optional, targeted re-run only: Notion integration token, read content only, shared with the database only |
+| `NOTION_PR_PROPERTY` | var | Optional, targeted re-run only: name of the page's URL property that holds the pull request link |
 
 The target workflow needs `workflow_dispatch:` in its `on:`.
 
@@ -56,11 +60,29 @@ In a Notion database: Automations, new automation.
 
 Any other service works the same way: `POST` to the Worker URL with that header.
 
+## Targeted re-run from a Notion page
+
+When `NOTION_TOKEN` and `NOTION_PR_PROPERTY` are set and the body carries a Notion page id (`data.id`,
+as a Notion automation sends it), the Worker refreshes only that page's pull request:
+
+1. Reads the page through the Notion API and takes the URL in `NOTION_PR_PROPERTY`
+   (`https://github.com/<owner>/<repo>/pull/<n>`).
+2. Keeps it only if `<owner>/<repo>` is one of the `TARGETS`; that target's workflow is used.
+3. Lists that workflow's `pull_request` runs, picks the PR's latest head commit and re-runs every
+   non-cancelled run of it. Nothing is re-run while one of them is still in progress: it reads the
+   page when it gets there.
+
+The check is refreshed on the PR itself, on its branch, and no `workflow_dispatch` run is created.
+Any step that cannot resolve (no page id, no URL, a repo that is not a target, no run, a refused
+re-run) falls back to the normal dispatch of every target, so the result is never worse than
+without it. The GitHub token also needs **Actions: read** for the run list, which **Actions: write**
+already grants.
+
 ## Security notes
 
 - The GitHub token lives only in the Worker, never in the webhook source.
 - Most services do not sign their webhooks, so the shared header is the only authentication; use a long random value and rotate it with `wrangler secret put`.
-- The body is never trusted or parsed, so a forged call can at worst trigger an extra run, and only with the secret.
+- What the body says is never trusted: at most a page id is taken from it and looked up with the Worker's own Notion token, and only repos in `TARGETS` can be touched. A forged call can at worst re-run or trigger a target's run, and only with the secret.
 - Scope the token to the target repos with Actions: write and nothing else.
 
 ## Tests
