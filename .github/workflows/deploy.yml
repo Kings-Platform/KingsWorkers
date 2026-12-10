@@ -1,0 +1,72 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ['workers/**']
+  workflow_dispatch:
+    inputs:
+      worker:
+        description: Worker folder to deploy
+        required: true
+        type: string
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      workers: ${{ steps.detect.outputs.workers }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - id: detect
+        run: python3 .github/scripts/changed_workers.py
+        env:
+          WORKER: ${{ inputs.worker }}
+          BEFORE: ${{ github.event.before }}
+
+  deploy:
+    needs: detect
+    if: needs.detect.outputs.workers != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: ${{ fromJSON(needs.detect.outputs.workers) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Deploy ${{ matrix.worker }}
+        working-directory: workers/${{ matrix.worker }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WEBHOOK_DISPATCH_TARGETS: ${{ vars.WEBHOOK_DISPATCH_TARGETS }}
+          WORKER: ${{ matrix.worker }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare secrets are not set; skipping the deploy of $WORKER"
+            exit 0
+          fi
+          args=()
+          case "$WORKER" in
+            webhook-dispatch) args+=(--var "TARGETS:$WEBHOOK_DISPATCH_TARGETS") ;;
+          esac
+          npm ci --no-audit --no-fund
+          npx wrangler deploy "${args[@]}"
