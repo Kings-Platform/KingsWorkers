@@ -58,6 +58,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WEBHOOK_DISPATCH_TARGETS: ${{ vars.WEBHOOK_DISPATCH_TARGETS }}
+          WEBHOOK_DISPATCH_NOTION_PR_PROPERTY: ${{ vars.WEBHOOK_DISPATCH_NOTION_PR_PROPERTY }}
           WORKER: ${{ matrix.worker }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
@@ -66,7 +67,10 @@ jobs:
           fi
           args=()
           case "$WORKER" in
-            webhook-dispatch) args+=(--var "TARGETS:$WEBHOOK_DISPATCH_TARGETS") ;;
+            webhook-dispatch)
+              args+=(--var "TARGETS:$WEBHOOK_DISPATCH_TARGETS")
+              args+=(--var "NOTION_PR_PROPERTY:$WEBHOOK_DISPATCH_NOTION_PR_PROPERTY")
+              ;;
           esac
           npm ci --no-audit --no-fund
           npx wrangler deploy "${args[@]}"
