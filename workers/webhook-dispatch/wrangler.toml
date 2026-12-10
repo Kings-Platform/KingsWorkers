@@ -1,0 +1,7 @@
+name = "webhook-dispatch"
+main = "src/index.js"
+compatibility_date = "2026-06-01"
+
+[vars]
+# Comma or newline separated: owner/repo:workflow-file.yml@ref (ref optional)
+TARGETS = ""
