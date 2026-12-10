@@ -10,6 +10,12 @@ on:
         description: Worker folder to deploy
         required: true
         type: string
+      release:
+        description: Release type of this deploy (none = deploy only)
+        required: false
+        type: choice
+        options: [none, patch, minor, major]
+        default: none
 
 concurrency:
   group: deploy
@@ -26,7 +32,7 @@ jobs:
       pull-requests: read
     outputs:
       workers: ${{ steps.detect.outputs.workers }}
-      type: ${{ steps.title.outputs.type }}
+      type: ${{ steps.title.outputs.type || inputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +45,7 @@ jobs:
           WORKER: ${{ inputs.worker }}
           BEFORE: ${{ github.event.before }}
 
-      # Squash merges carry the PR title as the commit subject; a manual run releases nothing.
+      # Squash merges carry the PR title as the commit subject; a manual run uses its `release` input.
       - id: title
         name: pr-title-check
         if: github.event_name == 'push'
