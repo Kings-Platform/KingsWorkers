@@ -60,9 +60,14 @@ When a second worker needs the same helper, move it to `shared/` then, not befor
 ## How deploy works
 
 [`deploy.yml`](.github/workflows/deploy.yml) runs on every push to `main` that touches `workers/**`
-and on demand (`workflow_dispatch`, optional worker name). [`changed_workers.py`](.github/scripts/changed_workers.py)
-lists the worker folders touched by the push, and each one is deployed in its own matrix job with
-`npx wrangler deploy`.
+and on demand (`workflow_dispatch`, optional worker name), as `ci` → `release` → `deploy`:
+
+| Job | What it does |
+|---|---|
+| `ci` | `validate.yml` on the pushed commit; a failing check never deploys |
+| `release` | Reads the release type first, lists the worker folders touched by the push ([`changed_workers.py`](.github/scripts/changed_workers.py)) and computes each one's next version. It tags nothing |
+| `deploy` | One matrix job per worker: `npx wrangler deploy`, then the tag and the GitHub release. They come after the deploy so a tagged version is always the live one; a worker is deployed even without a release type |
+| `releases-file` | One bot commit with the `RELEASES.md` rows of the workers released on that commit |
 
 | Name | Kind | What it is |
 |---|---|---|

@@ -3,12 +3,13 @@ name: validate
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  # Called by deploy.yml on every push to main, so the tests run once per merge.
+  workflow_call:
 
 concurrency:
   group: validate-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a PR's newer push replaces a run: on main every merge must finish, or its deploy is skipped.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

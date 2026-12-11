@@ -3,11 +3,16 @@
   check              fails unless every worker has a short, unique lowercase suffix
   suffix <worker>    prints the tag suffix of one worker (e.g. -wd)
   released <sha>     prints "<worker> <tag>" for each worker released on that commit
+  versions           sets `versions` (JSON {worker: x.y.z}) to the next version of each worker in
+                     WORKERS (JSON list) for the BUMP type; reads SHA and VERSION_BUMP (path of the
+                     version-bump script of KingsActions). Tags nothing: that is the deploy's job
 """
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path("workers")
@@ -49,6 +54,20 @@ def released(sha: str) -> int:
     return 0
 
 
+def versions() -> int:
+    workers = json.loads(os.environ["WORKERS"])
+    found = {}
+    for worker in workers:
+        with tempfile.NamedTemporaryFile("w+") as out:
+            env = {**os.environ, "TAG_SUFFIX": "-" + suffixes()[worker], "GITHUB_OUTPUT": out.name}
+            subprocess.run([sys.executable, os.environ["VERSION_BUMP"]], env=env, check=True)
+            out.seek(0)
+            found[worker] = dict(line.split("=", 1) for line in out.read().splitlines())["version"]
+    with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        out.write(f"versions={json.dumps(found)}\n")
+    return 0
+
+
 def main() -> int:
     command, *args = sys.argv[1:] or ["check"]
     if command == "check":
@@ -58,6 +77,8 @@ def main() -> int:
         return 0
     if command == "released":
         return released(args[0])
+    if command == "versions":
+        return versions()
     print(__doc__)
     return 2
 
