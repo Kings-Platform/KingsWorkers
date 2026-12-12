@@ -1,5 +1,15 @@
 name: deploy
 
+# Delivery graph: ci -> release -> deploy.
+#   ci       validate.yml (tests, actionlint, zizmor) on the pushed commit; a failing check never deploys.
+#   release  reads the release type first, lists the workers the push touched and computes the next
+#            version of each one. It tags nothing: a tag created before the deploy could name a
+#            version that never went live.
+#   deploy   one matrix job per worker: wrangler deploy, and only after it succeeds the tag and the
+#            GitHub Release, so a tagged version is always the live one. A push without a release
+#            type ([NONE]) neither versions nor deploys: it is a repository-only change.
+#   releases-file  one bot commit with the RELEASES.md rows of the workers released on this commit.
+
 on:
   push:
     branches: [main]
@@ -11,40 +21,37 @@ on:
         required: true
         type: string
       release:
-        description: Release type of this deploy (none = deploy only)
-        required: false
+        description: Release type of this deploy
+        required: true
         type: choice
-        options: [none, patch, minor, major]
-        default: none
+        options: [patch, minor, major]
+        default: patch
 
+# `queue: max` (consecutive runs wait in order) is valid on GitHub but actionlint rejects the key,
+# so only one pending run is kept.
 concurrency:
   group: deploy
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  detect:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate.yml
+
+  release:
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
     outputs:
       workers: ${{ steps.detect.outputs.workers }}
-      type: ${{ steps.title.outputs.type || inputs.release }}
+      versions: ${{ steps.versions.outputs.versions || '{}' }}
+      released: ${{ steps.versions.outputs.versions != '' }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - id: detect
-        run: python3 .github/scripts/changed_workers.py
-        env:
-          WORKER: ${{ inputs.worker }}
-          BEFORE: ${{ github.event.before }}
-
       # Squash merges carry the PR title as the commit subject; a manual run uses its `release` input.
       - id: title
         name: pr-title-check
@@ -55,19 +62,59 @@ jobs:
           sha: ${{ github.sha }}
           required: 'false'
 
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Not guarded by the release type: listing the workers is cheap, and an empty list ends here.
+      - id: detect
+        run: python3 .github/scripts/changed_workers.py
+        env:
+          WORKER: ${{ inputs.worker }}
+          BEFORE: ${{ github.event.before }}
+
+      - uses: actions/checkout@v7
+        if: >-
+          steps.detect.outputs.workers != '[]' &&
+          contains(fromJSON('["major", "minor", "patch"]'), steps.title.outputs.type || inputs.release)
+        with:
+          repository: Kings-Platform/KingsActions
+          ref: v2
+          path: .kings-actions
+          persist-credentials: false
+
+      # One sequence per worker (its tag suffix); the action itself takes one component per call.
+      - id: versions
+        name: version-bump
+        if: >-
+          steps.detect.outputs.workers != '[]' &&
+          contains(fromJSON('["major", "minor", "patch"]'), steps.title.outputs.type || inputs.release)
+        run: python3 .github/scripts/worker_release.py versions
+        env:
+          WORKERS: ${{ steps.detect.outputs.workers }}
+          BUMP: ${{ steps.title.outputs.type || inputs.release }}
+          SHA: ${{ github.sha }}
+          VERSION_BUMP: ${{ github.workspace }}/.kings-actions/actions/version-bump/version_bump.py
+          GH_TOKEN: ${{ github.token }}
+
   deploy:
-    needs: detect
-    if: needs.detect.outputs.workers != '[]'
+    needs: release
+    if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: read
+    # The workers.dev address is not known to the workflow, so the url is the worker's release page.
+    environment:
+      name: ${{ matrix.worker }}
+      url: ${{ format('{0}/{1}/releases/tag/{2}{3}', github.server_url, github.repository, env.NEXT_VERSION, steps.suffix.outputs.suffix) }}
     strategy:
       fail-fast: false
       matrix:
-        worker: ${{ fromJSON(needs.detect.outputs.workers) }}
+        worker: ${{ fromJSON(needs.release.outputs.workers) }}
     env:
-      RELEASE: ${{ contains(fromJSON('["major", "minor", "patch"]'), needs.detect.outputs.type) }}
+      NEXT_VERSION: ${{ fromJSON(needs.release.outputs.versions)[matrix.worker] }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,17 +125,6 @@ jobs:
         run: echo "suffix=$(python3 .github/scripts/worker_release.py suffix "$WORKER")" >> "$GITHUB_OUTPUT"
         env:
           WORKER: ${{ matrix.worker }}
-
-      - id: version
-        name: version-bump
-        if: env.RELEASE == 'true'
-        uses: Kings-Platform/KingsActions/actions/version-bump@v2
-        with:
-          bump: ${{ needs.detect.outputs.type }}
-          tag-suffix: ${{ steps.suffix.outputs.suffix }}
-          sha: ${{ github.sha }}
-        env:
-          GH_TOKEN: ${{ github.token }}
 
       - uses: actions/setup-node@v7
         with:
@@ -102,16 +138,13 @@ jobs:
           WEBHOOK_DISPATCH_TARGETS: ${{ vars.WEBHOOK_DISPATCH_TARGETS }}
           WEBHOOK_DISPATCH_NOTION_PR_PROPERTY: ${{ vars.WEBHOOK_DISPATCH_NOTION_PR_PROPERTY }}
           WORKER: ${{ matrix.worker }}
-          VERSION: ${{ steps.version.outputs.version && format('{0}{1}', steps.version.outputs.version, steps.suffix.outputs.suffix) || '' }}
+          SUFFIX: ${{ steps.suffix.outputs.suffix }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::error::Cloudflare secrets are not set; $WORKER was not deployed"
             exit 1
           fi
-          args=()
-          if [ -n "$VERSION" ]; then
-            args+=(--var "VERSION:$VERSION" --message "$WORKER $VERSION")
-          fi
+          args=(--var "VERSION:$NEXT_VERSION$SUFFIX" --message "$WORKER $NEXT_VERSION$SUFFIX")
           case "$WORKER" in
             webhook-dispatch)
               args+=(--var "TARGETS:$WEBHOOK_DISPATCH_TARGETS")
@@ -123,18 +156,17 @@ jobs:
 
       # Only after a successful deploy: the tagged version is always the live one.
       - name: release-publish
-        if: env.RELEASE == 'true'
         uses: Kings-Platform/KingsActions/actions/git/release-publish@v2
         with:
-          version: ${{ steps.version.outputs.version }}
+          version: ${{ env.NEXT_VERSION }}
           tag-suffix: ${{ steps.suffix.outputs.suffix }}
           target: ${{ github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
 
   releases-file:
-    needs: [detect, deploy]
-    if: always() && contains(fromJSON('["major", "minor", "patch"]'), needs.detect.outputs.type)
+    needs: [release, deploy]
+    if: always() && needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write

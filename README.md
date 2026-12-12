@@ -60,9 +60,14 @@ When a second worker needs the same helper, move it to `shared/` then, not befor
 ## How deploy works
 
 [`deploy.yml`](.github/workflows/deploy.yml) runs on every push to `main` that touches `workers/**`
-and on demand (`workflow_dispatch`, optional worker name). [`changed_workers.py`](.github/scripts/changed_workers.py)
-lists the worker folders touched by the push, and each one is deployed in its own matrix job with
-`npx wrangler deploy`.
+and on demand (`workflow_dispatch`, optional worker name), as `ci` → `release` → `deploy`:
+
+| Job | What it does |
+|---|---|
+| `ci` | `validate.yml` on the pushed commit; a failing check never deploys |
+| `release` | Reads the release type first, lists the worker folders touched by the push ([`changed_workers.py`](.github/scripts/changed_workers.py)) and computes each one's next version. It tags nothing |
+| `deploy` | One matrix job per worker: `npx wrangler deploy`, then the tag and the GitHub release. They come after the deploy so a tagged version is always the live one; a worker is deployed even without a release type |
+| `releases-file` | One bot commit with the `RELEASES.md` rows of the workers released on that commit |
 
 | Name | Kind | What it is |
 |---|---|---|
@@ -83,8 +88,9 @@ number comes first, which every tool accepts, and the suffix keeps one sequence 
 - On merge, each changed worker is deployed and, only when its deploy succeeded, gets its next
   version as a tag and a GitHub release with the PR body as notes. A PR that changes two workers
   bumps both, each in its own sequence; one that changes no worker releases nothing.
-- A manual run of `deploy` (`workflow_dispatch`) takes the worker and an optional `release` type,
-  for a release the merge did not make (e.g. a title without type).
+- `NONE` (or the `no-version` label) is a repository-only change: no version and no deploy.
+- A manual run of `deploy` (`workflow_dispatch`) takes the worker and a `release` type, for a
+  release the merge did not make.
 - The live version answers in the `X-Worker-Version` header, and the Cloudflare deployment message
   names it.
 - [`RELEASES.md`](RELEASES.md) keeps the current release of each worker; the deploy updates it with a
