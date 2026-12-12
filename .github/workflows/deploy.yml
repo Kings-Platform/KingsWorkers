@@ -6,9 +6,8 @@ name: deploy
 #            version of each one. It tags nothing: a tag created before the deploy could name a
 #            version that never went live.
 #   deploy   one matrix job per worker: wrangler deploy, and only after it succeeds the tag and the
-#            GitHub Release, so a tagged version is always the live one. Workers are deployed even
-#            when there is no release type (a deploy without a version), unlike repos whose deploy
-#            needs a release.
+#            GitHub Release, so a tagged version is always the live one. A push without a release
+#            type ([NONE]) neither versions nor deploys: it is a repository-only change.
 #   releases-file  one bot commit with the RELEASES.md rows of the workers released on this commit.
 
 on:
@@ -22,11 +21,11 @@ on:
         required: true
         type: string
       release:
-        description: Release type of this deploy (none = deploy only)
-        required: false
+        description: Release type of this deploy
+        required: true
         type: choice
-        options: [none, patch, minor, major]
-        default: none
+        options: [patch, minor, major]
+        default: patch
 
 # `queue: max` (consecutive runs wait in order) is valid on GitHub but actionlint rejects the key,
 # so only one pending run is kept.
@@ -68,7 +67,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Not guarded by the release type: the workers are deployed with or without a release.
+      # Not guarded by the release type: listing the workers is cheap, and an empty list ends here.
       - id: detect
         run: python3 .github/scripts/changed_workers.py
         env:
@@ -101,25 +100,20 @@ jobs:
 
   deploy:
     needs: release
-    if: needs.release.outputs.workers != '[]'
+    if: needs.release.outputs.released == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: read
-    # The workers.dev address is not known to the workflow, so the url is the worker's release page
-    # (the releases list when this deploy carries no release).
+    # The workers.dev address is not known to the workflow, so the url is the worker's release page.
     environment:
       name: ${{ matrix.worker }}
-      url: >-
-        ${{ env.NEXT_VERSION != ''
-        && format('{0}/{1}/releases/tag/{2}{3}', github.server_url, github.repository, env.NEXT_VERSION, steps.suffix.outputs.suffix)
-        || format('{0}/{1}/releases', github.server_url, github.repository) }}
+      url: ${{ format('{0}/{1}/releases/tag/{2}{3}', github.server_url, github.repository, env.NEXT_VERSION, steps.suffix.outputs.suffix) }}
     strategy:
       fail-fast: false
       matrix:
         worker: ${{ fromJSON(needs.release.outputs.workers) }}
     env:
-      # Empty when this worker has nothing to release.
       NEXT_VERSION: ${{ fromJSON(needs.release.outputs.versions)[matrix.worker] }}
     steps:
       - uses: actions/checkout@v7
@@ -150,10 +144,7 @@ jobs:
             echo "::error::Cloudflare secrets are not set; $WORKER was not deployed"
             exit 1
           fi
-          args=()
-          if [ -n "$NEXT_VERSION" ]; then
-            args+=(--var "VERSION:$NEXT_VERSION$SUFFIX" --message "$WORKER $NEXT_VERSION$SUFFIX")
-          fi
+          args=(--var "VERSION:$NEXT_VERSION$SUFFIX" --message "$WORKER $NEXT_VERSION$SUFFIX")
           case "$WORKER" in
             webhook-dispatch)
               args+=(--var "TARGETS:$WEBHOOK_DISPATCH_TARGETS")
@@ -165,7 +156,6 @@ jobs:
 
       # Only after a successful deploy: the tagged version is always the live one.
       - name: release-publish
-        if: env.NEXT_VERSION != ''
         uses: Kings-Platform/KingsActions/actions/git/release-publish@v2
         with:
           version: ${{ env.NEXT_VERSION }}
