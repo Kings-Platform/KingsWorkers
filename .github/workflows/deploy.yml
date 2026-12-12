@@ -28,12 +28,13 @@ on:
         options: [none, patch, minor, major]
         default: none
 
+# `queue: max` (consecutive runs wait in order) is valid on GitHub but actionlint rejects the key,
+# so only one pending run is kept.
 concurrency:
   group: deploy
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   ci:
@@ -105,6 +106,14 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+    # The workers.dev address is not known to the workflow, so the url is the worker's release page
+    # (the releases list when this deploy carries no release).
+    environment:
+      name: ${{ matrix.worker }}
+      url: >-
+        ${{ env.NEXT_VERSION != ''
+        && format('{0}/{1}/releases/tag/{2}{3}', github.server_url, github.repository, env.NEXT_VERSION, steps.suffix.outputs.suffix)
+        || format('{0}/{1}/releases', github.server_url, github.repository) }}
     strategy:
       fail-fast: false
       matrix:
