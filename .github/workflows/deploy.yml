@@ -116,6 +116,14 @@ jobs:
     env:
       NEXT_VERSION: ${{ fromJSON(needs.release.outputs.versions)[matrix.worker] }}
     steps:
+      # Tags, releases and pushes are made by the Kings Actions Bot: the only actor the main ruleset lets push.
+      - id: bot
+        name: bot-token
+        uses: Kings-Platform/KingsActions/actions/git/bot-token@v2
+        with:
+          client-id: ${{ vars.KINGS_ACTIONS_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.KINGS_ACTIONS_BOT_PRIVATE_KEY }}
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -162,7 +170,7 @@ jobs:
           tag-suffix: ${{ steps.suffix.outputs.suffix }}
           target: ${{ github.sha }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
 
   releases-file:
     needs: [release, deploy]
@@ -171,9 +179,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Tags, releases and pushes are made by the Kings Actions Bot: the only actor the main ruleset lets push.
+      - id: bot
+        name: bot-token
+        uses: Kings-Platform/KingsActions/actions/git/bot-token@v2
+        with:
+          client-id: ${{ vars.KINGS_ACTIONS_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.KINGS_ACTIONS_BOT_PRIVATE_KEY }}
+
       - uses: actions/checkout@v7  # zizmor: ignore[artipacked] commit-bot pushes with these credentials
         with:
           ref: main
+          token: ${{ steps.bot.outputs.token }}
 
       - uses: actions/checkout@v7
         with:
