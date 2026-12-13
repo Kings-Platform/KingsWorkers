@@ -1,0 +1,17 @@
+name: title-recheck
+
+# Re-runs the title check of pr.yml when a title edit flips its verdict. Never a required check.
+on:
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  recheck:
+    uses: Kings-Platform/KingsActions/.github/workflows/pr-title-recheck.yml@v2
+    permissions:
+      actions: write
+      pull-requests: read
+    with:
+      workflow: pr.yml
