@@ -37,7 +37,7 @@ shared across projects. One folder per worker, each one deployed on its own.
 |---|---|
 | `workers/<name>/` | One worker: `src/`, `test/`, `wrangler.toml`, `package.json` and its own README |
 | `shared/` | Helpers reused by more than one worker. Not created until a second worker needs one |
-| `.github/workflows/` | `validate.yml` (tests, actionlint, zizmor), `pr-title.yml` (release type in the title), `labels.yml` (one label per worker) and `deploy.yml` (deploys and releases the changed workers) |
+| `.github/workflows/` | `pr.yml` (one workflow per PR: `Verify`, `Tests`, `Result`, plus the `Label` job that adds one label per worker), `title-recheck.yml` (re-runs the title check after an edit) and `deploy.yml` (deploys and releases the changed workers) |
 | `RELEASES.md` | Current release of each worker, updated by the deploy |
 | `.github/scripts/` | Scripts used by the workflows |
 
@@ -53,7 +53,7 @@ shared across projects. One folder per worker, each one deployed on its own.
    Pick a short release suffix (2-6 lowercase letters or digits, unique in the repo) and set it as `"releaseSuffix"` in `package.json`, then add the worker's label to [`.github/labeler.yml`](.github/labeler.yml).
 2. Keep configuration out of the code: non-secret values are `[vars]`, secrets are set with `npx wrangler secret put`.
 3. If the worker needs a non-secret value at deploy time, add a repo Variable named `<WORKER_NAME>_<VAR>` and map it in the deploy step of [`deploy.yml`](.github/workflows/deploy.yml).
-4. Open a PR titled `[CARD-1][MINOR] Title` (see [Versions](#versions)); `validate` runs the new tests on its own.
+4. Open a PR titled `[CARD-1][MINOR] Title` (see [Versions](#versions)); `pr.yml` runs the new tests on its own.
 
 When a second worker needs the same helper, move it to `shared/` then, not before.
 
@@ -64,7 +64,7 @@ and on demand (`workflow_dispatch`, optional worker name), as `ci` → `release`
 
 | Job | What it does |
 |---|---|
-| `ci` | `validate.yml` on the pushed commit; a failing check never deploys |
+| `ci` | `pr.yml` on the pushed commit (the title and label steps only run on a PR); a failing check never deploys |
 | `release` | Reads the release type first, lists the worker folders touched by the push ([`changed_workers.py`](.github/scripts/changed_workers.py)) and computes each one's next version. It tags nothing |
 | `deploy` | One matrix job per worker: `npx wrangler deploy`, then the tag and the GitHub release. They come after the deploy so a tagged version is always the live one; a worker is deployed even without a release type |
 | `releases-file` | One bot commit with the `RELEASES.md` rows of the workers released on that commit |
@@ -83,8 +83,8 @@ Each worker has its own version, tagged `<major>.<minor>.<patch>-<suffix>` (e.g.
 number comes first, which every tool accepts, and the suffix keeps one sequence per worker.
 
 - The PR title carries the release type: `[CARD-1][MINOR] Title`, with `MAJOR`, `MINOR`, `PATCH` or
-  `NONE` (the card bracket is optional). The label `no-version` also means no release. `pr-title.yml`
-  checks it on every PR.
+  `NONE` (the card bracket is optional). The label `no-version` also means no release. The `PR title` step of
+  `Verify` in `pr.yml` checks it on every PR.
 - On merge, each changed worker is deployed and, only when its deploy succeeded, gets its next
   version as a tag and a GitHub release with the PR body as notes. A PR that changes two workers
   bumps both, each in its own sequence; one that changes no worker releases nothing.
@@ -98,8 +98,12 @@ number comes first, which every tool accepts, and the suffix keeps one sequence 
 
 ## Validation
 
-Every PR runs [`validate.yml`](.github/workflows/validate.yml): the tests of every worker, actionlint
-and [zizmor](https://docs.zizmor.sh) (through `workflow-audit` of KingsActions, `min-severity: low`).
+Every PR runs one workflow, [`pr.yml`](.github/workflows/pr.yml): `Verify` (the release type in the
+title, actionlint and [zizmor](https://docs.zizmor.sh) with `min-severity: low`, both through actions of
+KingsActions), then `Tests` (the tests of every worker and the release suffix check), then `Result`,
+the one check to require. A separate `Label` job adds the worker labels and never gates the PR.
+[`title-recheck.yml`](.github/workflows/title-recheck.yml) re-runs `Verify` when a title edit or a
+label change flips the title verdict.
 Locally:
 
 ```bash
