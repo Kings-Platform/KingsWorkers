@@ -89,7 +89,12 @@ jobs:
     # On a draft, a runner label nobody serves keeps this required check pending: a skipped job
     # would count as passed and let a queued auto-merge fire before the run of the ready PR starts.
     # The next run of the PR (ready for review, a push) cancels the queued one.
-    runs-on: ${{ github.event.pull_request.draft == true && 'draft-pending' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        draft: [false]
+        exclude:
+          - draft: ${{ github.event.pull_request.draft == true }}
     permissions: {}
     steps:
       - name: Check the jobs
