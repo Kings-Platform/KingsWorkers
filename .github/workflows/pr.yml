@@ -80,14 +80,11 @@ jobs:
         run: python3 .github/scripts/worker_release.py check
 
   result:
-    name: Result${{ matrix.suffix }}
+    name: Result
     needs: [verify, tests]
     # always(): a failed or skipped job upstream must still produce this check, and it must be red.
     if: ${{ always() }}
-    strategy:
-      matrix:
-        suffix: ${{ fromJSON(github.event.pull_request.draft == true && '[]' || '[""]') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.draft == true && 'no-runner-on-draft' || 'ubuntu-latest' }}
     permissions: {}
     steps:
       - name: Check the jobs
