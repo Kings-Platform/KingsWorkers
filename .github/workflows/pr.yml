@@ -1,105 +1,26 @@
 name: pr
 
-# One graph per PR: Verify (title, actionlint, workflow audit) -> Tests -> Result. Result is the
-# one job to require. deploy.yml calls this file as its `ci` box, on every push to main.
-# Label is beside the graph: it only tags the PR with the worker labels, so it never gates it.
+# The graph lives in pipeline.yml, which main.yml also calls on a push. This file only decides when a PR
+# runs it, so `pipeline / Result` is never reported for a draft. The graph uses this repo's own actions
+# from the checkout, so the called file is a local one.
 
 on:
   pull_request:
     branches: [main]
-  workflow_call:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: pr-${{ github.workflow }}-${{ github.ref }}
-  # Only a PR's newer push replaces a run: on main every merge must finish, or its deploy is skipped.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push of a PR replaces its run in progress.
+  cancel-in-progress: true
 
 permissions: {}
 
 jobs:
-  verify:
-    name: Verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    # Every step runs once the checkout worked, so one run lists every problem; any failure fails the job.
-    steps:
-      - id: checkout
-        name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      # The step name is read by the pr-title-recheck action to tell a title failure from the others.
-      - name: PR title
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && github.event_name == 'pull_request' }}
-        uses: Kings-Platform/KingsActions/actions/pr-title-check@v2
-        with:
-          title: ${{ github.event.pull_request.title }}
-          live-title: 'true'
-          pr-number: ${{ github.event.pull_request.number }}
-
-      - name: Workflow lint
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: Kings-Platform/KingsActions/actions/actionlint@v2
-
-      - name: Workflow audit
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: Kings-Platform/KingsActions/actions/zizmor@v2
-        with:
-          min-severity: low
-
-  tests:
-    name: Tests
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - id: checkout
-        name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Node
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
-      - name: Worker tests
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: node --test workers/*/test/*.test.js
-
-      - name: Release suffixes
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        run: python3 .github/scripts/worker_release.py check
-
-  result:
-    name: Result
-    needs: [verify, tests]
-    # always(): a failed or skipped job upstream must still produce this check, and it must be red.
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Check the jobs
-        uses: Kings-Platform/KingsActions/actions/jobs-result@v2
-        with:
-          needs: ${{ toJSON(needs) }}
-
-  label:
-    name: Label
-    # Only a PR has labels. The caller of this file on a push must still grant the write permission:
-    # GitHub checks a called job's permissions even when the job is skipped.
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
+  pipeline:
+    # Nothing starts on a draft: marking the PR ready for review starts the run, and so does doing it again.
+    if: ${{ github.event.pull_request.draft != true }}
     permissions:
       contents: read
       pull-requests: write
-    steps:
-      - uses: actions/labeler@v7
-        with:
-          sync-labels: true
+    uses: ./.github/workflows/pipeline.yml

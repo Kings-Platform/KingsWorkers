@@ -1,7 +1,7 @@
 name: deploy
 
 # Delivery graph: ci -> release -> deploy.
-#   ci       pr.yml (title, actionlint, zizmor, tests) on the pushed commit; a failing check never deploys.
+#   ci       pipeline.yml (title, actionlint, zizmor, tests) on the pushed commit; a failing check never deploys.
 #   release  reads the release type first, lists the workers the push touched and computes the next
 #            version of each one. It tags nothing: a tag created before the deploy could name a
 #            version that never went live.
@@ -39,9 +39,9 @@ jobs:
   ci:
     permissions:
       contents: read
-      # Only the PR-only Label job of pr.yml uses it; GitHub checks it even for a skipped job.
+      # Only the PR-only Label job of pipeline.yml uses it; GitHub checks it even for a skipped job.
       pull-requests: write
-    uses: ./.github/workflows/pr.yml
+    uses: ./.github/workflows/pipeline.yml
 
   release:
     needs: ci
