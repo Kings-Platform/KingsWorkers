@@ -7,6 +7,7 @@ name: pr
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
 
 concurrency:
@@ -19,6 +20,7 @@ permissions: {}
 jobs:
   verify:
     name: Verify
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -78,10 +80,13 @@ jobs:
         run: python3 .github/scripts/worker_release.py check
 
   result:
-    name: Result
+    name: Result${{ matrix.suffix }}
     needs: [verify, tests]
     # always(): a failed or skipped job upstream must still produce this check, and it must be red.
     if: ${{ always() }}
+    strategy:
+      matrix:
+        suffix: ${{ fromJSON(github.event.pull_request.draft == true && '[]' || '[""]') }}
     runs-on: ubuntu-latest
     permissions: {}
     steps:
