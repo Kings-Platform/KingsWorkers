@@ -3,6 +3,7 @@ name: pr
 # One graph per PR: Verify (title, actionlint, workflow audit) -> Tests -> Result. Result is the
 # one job to require. deploy.yml calls this file as its `ci` box, on every push to main.
 # Label is beside the graph: it only tags the PR with the worker labels, so it never gates it.
+# Nothing starts on a draft PR: marking it ready for review starts the run, and doing it again re-runs it.
 
 on:
   pull_request:
@@ -20,6 +21,7 @@ permissions: {}
 jobs:
   verify:
     name: Verify
+    # Not a draft. On a push the PR context is empty, so the condition must stay true there.
     if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     permissions:
@@ -84,7 +86,10 @@ jobs:
     needs: [verify, tests]
     # always(): a failed or skipped job upstream must still produce this check, and it must be red.
     if: ${{ always() }}
-    runs-on: ${{ github.event.pull_request.draft == true && 'no-runner-on-draft' || 'ubuntu-latest' }}
+    # On a draft, a runner label nobody serves keeps this required check pending: a skipped job
+    # would count as passed and let a queued auto-merge fire before the run of the ready PR starts.
+    # The next run of the PR (ready for review, a push) cancels the queued one.
+    runs-on: ${{ github.event.pull_request.draft == true && 'draft-pending' || 'ubuntu-latest' }}
     permissions: {}
     steps:
       - name: Check the jobs
@@ -96,7 +101,7 @@ jobs:
     name: Label
     # Only a PR has labels. The caller of this file on a push must still grant the write permission:
     # GitHub checks a called job's permissions even when the job is skipped.
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
