@@ -67,23 +67,28 @@ When `NOTION_TOKEN` and `NOTION_PR_PROPERTY` are set and the body carries a Noti
 as a Notion automation sends it), the Worker refreshes only that page's pull request:
 
 1. Reads the page through the Notion API and takes the URL in `NOTION_PR_PROPERTY`
-   (`https://github.com/<owner>/<repo>/pull/<n>`).
-2. Keeps it only if `<owner>/<repo>` is one of the `TARGETS`; that target's workflow is used.
-3. Lists that workflow's `pull_request` runs, picks the PR's latest head commit and re-runs every
-   non-cancelled run of it. Nothing is re-run while one of them is still in progress: it reads the
-   page when it gets there.
+   (`https://github.com/<owner>/<repo>/pull/<n>`). Any repo the GitHub token can read works: this
+   path does not use `TARGETS`.
+2. Reads the pull request for its head commit. A draft is reported (`draft`) and nothing else
+   happens: a draft starts no pipeline, and the sweep would not help.
+3. Lists the `pull_request` runs of that commit, from any workflow, newest first, and takes the first
+   run that has an **evidence job**: one whose name has a `/`-separated segment equal to `evidence`,
+   case-insensitive (`pipeline / Evidence / evidence / evidence` matches; `Evidence gate` does not).
+4. If that run is still in progress, nothing is done (`in progress`): it reads the page when it
+   gets there. Otherwise only that job is re-run (`POST /actions/jobs/{id}/rerun`); GitHub also
+   re-runs the jobs that depend on it, such as the result job.
 
 The check is refreshed on the PR itself, on its branch, and no `workflow_dispatch` run is created.
-Any step that cannot resolve (no page id, no URL, a repo that is not a target, no run, a refused
-re-run) falls back to the normal dispatch of every target, so the result is never worse than
-without it. The GitHub token also needs **Actions: read** for the run list, which **Actions: write**
-already grants.
+Any lookup that cannot resolve (no page id, no URL, a Notion or GitHub error, no evidence job, a
+refused re-run) falls back to the normal dispatch of every `TARGETS` entry, so `TARGETS` is only that
+fallback list. The GitHub token also needs **Actions: read** for the run and job lists, which
+**Actions: write** already grants, and read access to the PR's repo. One JSON line is logged per call.
 
 ## Security notes
 
 - The GitHub token lives only in the Worker, never in the webhook source.
 - Most services do not sign their webhooks, so the shared header is the only authentication; use a long random value and rotate it with `wrangler secret put`.
-- What the body says is never trusted: at most a page id is taken from it and looked up with the Worker's own Notion token, and only repos in `TARGETS` can be touched. A forged call can at worst re-run or trigger a target's run, and only with the secret.
+- What the body says is never trusted: at most a page id is taken from it and looked up with the Worker's own Notion token, and only repos the token can reach are touched. A forged call can at worst re-run an evidence job or trigger a target's run, and only with the secret.
 - Scope the token to the target repos with Actions: write and nothing else.
 
 ## Tests
