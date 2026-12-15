@@ -142,6 +142,117 @@ async function targetedRerun(request, env) {
   return { repo, ...result };
 }
 
+const GITHUB_MAX_BODY_BYTES = 1024 * 1024;
+const MAX_ATTEMPT = 3;
+const NOTION_HOSTS = ["notion.so", "notion.site", "app.notion.com"];
+const NOTION_PAGE_ID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/gi;
+
+// X-Hub-Signature-256 is "sha256=" + hex HMAC of the raw body; compared in constant time.
+export async function validSignature(rawBody, header, secret) {
+  if (!secret || !/^sha256=[0-9a-f]{64}$/i.test(header ?? "")) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody)));
+  const expected = `sha256=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  return safeEqual(expected, header.toLowerCase());
+}
+
+// Same rule as the evidence check: the text under the heading, up to the next heading of the same
+// or a higher level; only Notion links count, and only the page id in the path (the query may carry a view id).
+export function evidencePageIds(body, section) {
+  const wanted = section.trim().toLowerCase();
+  let level = null;
+  const collected = [];
+  for (const line of (body ?? "").split(/\r?\n/)) {
+    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (level === null) {
+      if (heading && heading[2].trim().toLowerCase() === wanted) level = heading[1].length;
+      continue;
+    }
+    if (heading && heading[1].length <= level) break;
+    collected.push(line);
+  }
+  const ids = [];
+  for (const raw of collected.join("\n").match(/https?:\/\/[^\s)\]>"']+/g) ?? []) {
+    let url;
+    try { url = new URL(raw.replace(/[.,;]+$/, "")); } catch { continue; }
+    const host = url.hostname.toLowerCase();
+    if (!NOTION_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) continue;
+    const found = url.pathname.match(NOTION_PAGE_ID);
+    const id = found?.at(-1)?.replaceAll("-", "").toLowerCase();
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+async function evidenceApproved(ids, env) {
+  const property = env.NOTION_STATUS_PROPERTY || "Status";
+  const approved = env.NOTION_APPROVED_STATUS || "Approved";
+  for (const id of ids) {
+    const res = await fetch(`${NOTION_API}/pages/${id}`, {
+      headers: { Authorization: `Bearer ${env.NOTION_TOKEN}`, "Notion-Version": NOTION_VERSION },
+    });
+    if (!res.ok) return { error: `notion page lookup: ${res.status}` };
+    const prop = (await res.json()).properties?.[property];
+    const status = prop?.[prop?.type]?.name;
+    if (!["status", "select"].includes(prop?.type) || status !== approved) return { approved: false, page: id, status: status ?? null };
+  }
+  return { approved: true };
+}
+
+// A finished failed run: if its evidence job is the failed one and the evidence has since been
+// approved in Notion, re-runs that job (GitHub cannot re-run a job while its run is in progress).
+async function onWorkflowRun(payload, env) {
+  const run = payload.workflow_run;
+  const number = run.pull_requests?.[0]?.number;
+  const repo = payload.repository?.full_name;
+  if (!number || !repo) return { status: "ignored", detail: "no pull request in the run" };
+  if ((run.run_attempt ?? 1) > MAX_ATTEMPT) return { status: "attempt limit", repo, pr: number, attempt: run.run_attempt };
+  const headers = githubHeaders(env.GITHUB_TOKEN);
+  const base = `${API}/repos/${repo}`;
+  const jobsRes = await fetch(`${base}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, { headers });
+  if (!jobsRes.ok) return { status: "failed", detail: `jobs lookup: ${jobsRes.status}` };
+  const job = ((await jobsRes.json()).jobs ?? []).find((j) => isEvidenceJob(j.name));
+  if (!job) return { status: "no evidence job", repo, pr: number, run: run.id };
+  if (job.conclusion !== "failure") return { status: "evidence job did not fail", repo, pr: number, run: run.id };
+  const prRes = await fetch(`${base}/pulls/${number}`, { headers });
+  if (!prRes.ok) return { status: "failed", detail: `pull request lookup: ${prRes.status}` };
+  const pull = await prRes.json();
+  // A newer push has its own run, and a closed or draft PR has nothing to unblock.
+  if (pull.state !== "open" || pull.draft || pull.head?.sha !== run.head_sha) return { status: "stale", repo, pr: number, run: run.id };
+  const ids = evidencePageIds(pull.body, env.EVIDENCE_SECTION || "Evidence");
+  if (!ids.length) return { status: "no evidence linked", repo, pr: number };
+  const check = await evidenceApproved(ids, env);
+  if (check.error) return { status: "failed", detail: check.error };
+  if (!check.approved) return { status: "evidence pending", repo, pr: number, page: check.page, evidence: check.status };
+  const res = await fetch(`${base}/actions/jobs/${job.id}/rerun`, { method: "POST", headers });
+  return res.status === 201
+    ? { status: "rerun", repo, pr: number, run: run.id, job: job.id }
+    : { status: "failed", detail: `rerun: ${res.status}` };
+}
+
+// Always 2xx once the signature is good: a 5xx would make GitHub flag the delivery as failed.
+async function handleGithub(request, env) {
+  const raw = await request.text();
+  if (!(await validSignature(raw, request.headers.get("X-Hub-Signature-256"), env.GITHUB_WEBHOOK_SECRET))) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const event = request.headers.get("X-GitHub-Event");
+  let result = { status: "ignored", event };
+  try {
+    const payload = JSON.parse(raw);
+    const run = payload.workflow_run;
+    if (event === "workflow_run" && payload.action === "completed" && run?.event === "pull_request" && run.conclusion === "failure") {
+      result = !env.NOTION_TOKEN
+        ? { status: "failed", detail: "NOTION_TOKEN is not set" }
+        : await onWorkflowRun(payload, env);
+    }
+  } catch (err) {
+    result = { status: "failed", detail: err.message };
+  }
+  console.log(JSON.stringify({ route: "github", event, ...result }));
+  return json(result, 200);
+}
+
 const json = (body, status) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -156,6 +267,10 @@ export default {
 
 async function handle(request, env) {
   const url = new URL(request.url);
+  if (request.method === "POST" && url.pathname === "/github") {
+    const length = Number(request.headers.get("Content-Length") ?? 0);
+    return length > GITHUB_MAX_BODY_BYTES ? json({ error: "payload too large" }, 413) : handleGithub(request, env);
+  }
   if (request.method !== "POST" || url.pathname !== "/") {
     return json({ error: "method not allowed" }, 405);
   }

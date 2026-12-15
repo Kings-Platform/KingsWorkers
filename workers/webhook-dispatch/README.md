@@ -33,6 +33,10 @@ flowchart LR
 | `NOTION_TOKEN` | secret | Optional, targeted re-run only: Notion integration token, read content only, shared with the database only |
 | `VERSION` | var | Set by the deploy on a release (e.g. `1.1.0-wd`); returned in the `X-Worker-Version` header |
 | `NOTION_PR_PROPERTY` | var | Optional, targeted re-run only: name of the page's URL property that holds the pull request link |
+| `GITHUB_WEBHOOK_SECRET` | secret | Optional, `/github` route only: the secret of the GitHub webhook, used to verify `X-Hub-Signature-256` |
+| `EVIDENCE_SECTION` | var | `/github` route only: heading of the PR description section that links the evidence pages. Default `Evidence`; this deployment sets `Evidências` in `wrangler.toml` |
+| `NOTION_STATUS_PROPERTY` | var | `/github` route only: status (or select) property of the evidence page. Default `Status` |
+| `NOTION_APPROVED_STATUS` | var | `/github` route only: value that counts as approved. Default `Approved`; this deployment sets `Aprovada` in `wrangler.toml` |
 
 The target workflow needs `workflow_dispatch:` in its `on:`.
 
@@ -84,10 +88,39 @@ refused re-run) falls back to the normal dispatch of every `TARGETS` entry, so `
 fallback list. The GitHub token also needs **Actions: read** for the run and job lists, which
 **Actions: write** already grants, and read access to the PR's repo. One JSON line is logged per call.
 
+## Re-run when GitHub reports a failed run: `POST /github`
+
+An approval made in Notion while the PR's tests are still running comes too late for the evidence
+job, and GitHub cannot re-run a job of a run in progress. This route closes that gap: GitHub tells
+the Worker when a run finishes, and the Worker re-runs the evidence job then, if the evidence is
+approved by now.
+
+- Authenticated by GitHub's `X-Hub-Signature-256` (HMAC SHA-256 of the raw body with
+  `GITHUB_WEBHOOK_SECRET`, constant-time compare). Missing or wrong signature: `401`. The Notion
+  route and its `X-Webhook-Secret` are unchanged.
+- Only `workflow_run` with action `completed`, event `pull_request` and conclusion `failure` is
+  handled; everything else, `ping` included, gets `200` and nothing happens.
+- In that run it finds the evidence job (same matcher as above) and acts only if that job failed.
+- Loop guard: it reads the PR description, takes the Notion pages linked under the
+  `EVIDENCE_SECTION` heading, reads each one's status with `NOTION_TOKEN`, and re-runs the job only
+  when every page is in `NOTION_APPROVED_STATUS`. It also does nothing when the run's attempt is
+  above 3, or when the PR is closed, a draft, or has a newer head commit than the run.
+- Once the signature is good the answer is always `200` (a `5xx` would mark the delivery failed in
+  GitHub); the outcome, errors included, is one JSON line in the logs.
+
+Setup, once, as an organization owner (no repo needs changes):
+
+1. `npx wrangler secret put GITHUB_WEBHOOK_SECRET` with a long random value.
+2. Organization settings, Webhooks, Add webhook: payload URL
+   `https://webhook-dispatch.kings-platform.workers.dev/github`, content type `application/json`,
+   the same secret, events: **Workflow runs** only.
+3. `GITHUB_TOKEN` needs **Pull requests: read** and **Actions: read and write** on the repos, and
+   `NOTION_TOKEN` must be set.
+
 ## Security notes
 
 - The GitHub token lives only in the Worker, never in the webhook source.
-- Most services do not sign their webhooks, so the shared header is the only authentication; use a long random value and rotate it with `wrangler secret put`.
+- Most services do not sign their webhooks, so the shared header is the only authentication on `/` (`/github` verifies GitHub's signature); use a long random value and rotate it with `wrangler secret put`.
 - What the body says is never trusted: at most a page id is taken from it and looked up with the Worker's own Notion token, and only repos the token can reach are touched. A forged call can at worst re-run an evidence job or trigger a target's run, and only with the secret.
 - Scope the token to the target repos with Actions: write and nothing else.
 

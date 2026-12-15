@@ -11,3 +11,7 @@ enabled = true
 TARGETS = ""
 # Optional: name of the Notion URL property holding the pull request (see README, targeted re-run)
 NOTION_PR_PROPERTY = ""
+# Optional, GitHub run route (see README): evidence section heading, and the Notion status property and value that count as approved
+EVIDENCE_SECTION = "Evidências"
+NOTION_STATUS_PROPERTY = "Status"
+NOTION_APPROVED_STATUS = "Aprovada"
