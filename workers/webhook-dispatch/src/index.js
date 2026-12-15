@@ -82,30 +82,38 @@ async function prOfPage(pageId, env) {
   return pr ?? { error: `page has no pull request URL in '${env.NOTION_PR_PROPERTY}'` };
 }
 
-// Re-runs the PR's own runs instead of dispatching, so the check is refreshed on the PR's branch
-// and nothing else runs. Runs sharing the head commit can be several (events fired together).
-async function rerunPr(target, number, token) {
-  const { owner, repo, workflow } = target;
+// The evidence job shows as "pipeline / Evidence / evidence / evidence" when called through reusable
+// workflows: it is the job whose name has a "/"-separated segment equal to "evidence", any case.
+export function isEvidenceJob(name) {
+  return (name ?? "").split("/").some((segment) => segment.trim().toLowerCase() === "evidence");
+}
+
+// Re-runs only the evidence job of the PR's head commit, wherever its workflow lives; GitHub re-runs
+// the jobs that depend on it (such as the result job) with it, and nothing else runs.
+async function rerunEvidenceJob({ owner, repo, number }, token) {
   const headers = githubHeaders(token);
-  const base = `${API}/repos/${owner}/${repo}/actions`;
-  const res = await fetch(
-    `${base}/workflows/${encodeURIComponent(workflow)}/runs?event=pull_request&per_page=100`,
-    { headers },
-  );
-  if (!res.ok) return { status: "failed", detail: `runs lookup: ${res.status}` };
-  const runs = (await res.json()).workflow_runs ?? [];
-  const ofPr = runs.filter((run) => (run.pull_requests ?? []).some((pr) => pr.number === number));
-  if (ofPr.length === 0) return { status: "failed", detail: `no pull_request run for #${number}` };
-  const head = ofPr.reduce((a, b) => (b.id > a.id ? b : a)).head_sha;
-  const current = ofPr.filter((run) => run.head_sha === head && run.conclusion !== "cancelled");
-  // A run still in progress reads the evidence when it gets there, so it is already current.
-  if (current.some((run) => run.status !== "completed")) return { status: "in progress", pr: number };
-  const statuses = await Promise.all(
-    current.map((run) => fetch(`${base}/runs/${run.id}/rerun`, { method: "POST", headers }).then((r) => r.status)),
-  );
-  return statuses.every((code) => code === 201)
-    ? { status: "rerun", pr: number, runs: current.map((run) => run.id) }
-    : { status: "failed", detail: `rerun: ${statuses.join(",")}` };
+  const base = `${API}/repos/${owner}/${repo}`;
+  const prRes = await fetch(`${base}/pulls/${number}`, { headers });
+  if (!prRes.ok) return { status: "failed", detail: `pull request lookup: ${prRes.status}` };
+  const pull = await prRes.json();
+  // A draft starts no pipeline, so there is nothing to re-run and the sweep would not help either.
+  if (pull.draft) return { status: "draft", pr: number };
+  const runsRes = await fetch(`${base}/actions/runs?head_sha=${pull.head.sha}&event=pull_request&per_page=100`, { headers });
+  if (!runsRes.ok) return { status: "failed", detail: `runs lookup: ${runsRes.status}` };
+  const runs = ((await runsRes.json()).workflow_runs ?? []).sort((a, b) => b.id - a.id);
+  for (const run of runs) {
+    const jobsRes = await fetch(`${base}/actions/runs/${run.id}/jobs?per_page=100`, { headers });
+    if (!jobsRes.ok) return { status: "failed", detail: `jobs lookup: ${jobsRes.status}` };
+    const job = ((await jobsRes.json()).jobs ?? []).find((j) => isEvidenceJob(j.name));
+    if (!job) continue;
+    // A run still in progress reads the evidence when it gets there, so it is already current.
+    if (run.status !== "completed") return { status: "in progress", pr: number, run: run.id };
+    const res = await fetch(`${base}/actions/jobs/${job.id}/rerun`, { method: "POST", headers });
+    return res.status === 201
+      ? { status: "rerun", pr: number, run: run.id, job: job.id }
+      : { status: "failed", detail: `rerun: ${res.status}` };
+  }
+  return { status: "failed", detail: `no evidence job in a pull_request run of #${number}` };
 }
 
 async function readBody(request) {
@@ -118,7 +126,7 @@ async function readBody(request) {
 }
 
 // Resolves the one PR behind the call; null means "fall back to dispatching every target".
-async function targetedRerun(request, env, targets) {
+async function targetedRerun(request, env) {
   if (!env.NOTION_TOKEN || !env.NOTION_PR_PROPERTY) return null;
   const pageId = pageIdFrom(await readBody(request));
   if (!pageId) return null;
@@ -127,15 +135,11 @@ async function targetedRerun(request, env, targets) {
     console.log(JSON.stringify({ page: pageId, fallback: pr.error }));
     return null;
   }
-  const target = targets.find((t) => !t.error && t.owner === pr.owner && t.repo === pr.repo);
-  if (!target) {
-    console.log(JSON.stringify({ page: pageId, fallback: `${pr.owner}/${pr.repo} is not a target` }));
-    return null;
-  }
-  const result = await rerunPr(target, pr.number, env.GITHUB_TOKEN);
-  console.log(JSON.stringify({ page: pageId, target: target.entry, ...result }));
+  const result = await rerunEvidenceJob(pr, env.GITHUB_TOKEN);
+  const repo = `${pr.owner}/${pr.repo}`;
+  console.log(JSON.stringify({ page: pageId, repo, ...result }));
   if (result.status === "failed") return null;
-  return { target: target.entry, ...result };
+  return { repo, ...result };
 }
 
 const json = (body, status) =>
@@ -162,7 +166,7 @@ async function handle(request, env) {
   if (length > MAX_BODY_BYTES) return json({ error: "payload too large" }, 413);
 
   const targets = parseTargets(env.TARGETS);
-  const targeted = await targetedRerun(request, env, targets).catch((err) => {
+  const targeted = await targetedRerun(request, env).catch((err) => {
     console.log(JSON.stringify({ fallback: err.message }));
     return null;
   });
