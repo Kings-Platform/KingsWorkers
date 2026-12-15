@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import worker, { safeEqual, parseTargets, pageIdFrom, parsePrUrl, isEvidenceJob } from "../src/index.js";
+import worker, { safeEqual, parseTargets, pageIdFrom, parsePrUrl, isEvidenceJob, evidencePageIds } from "../src/index.js";
 
 const env = { WEBHOOK_SECRET: "s3cret", GITHUB_TOKEN: "tok", TARGETS: "o/r:w.yml@main" };
 const realFetch = globalThis.fetch;
@@ -223,4 +223,145 @@ test("pageIdFrom and parsePrUrl", () => {
 test("reports the live version in X-Worker-Version when VERSION is set", async () => {
   assert.equal((await call({ body: "{}" }, { ...env, VERSION: "1.1.0-wd" })).headers.get("X-Worker-Version"), "1.1.0-wd");
   assert.equal((await call({ body: "{}" })).headers.get("X-Worker-Version"), null);
+});
+
+describe("GitHub workflow_run route", () => {
+  const SECRET = "ghsecret";
+  const PAGE_A = "4328775d85658130b8bcdd90a164d72f";
+  const PAGE_B = "11111111222233334444555555555555";
+  const EVIDENCE = "pipeline / Evidence / evidence / evidence";
+  const genv = { ...env, GITHUB_WEBHOOK_SECRET: SECRET, NOTION_TOKEN: "ntok" };
+  const body = (over = {}) => ({
+    action: "completed",
+    repository: { full_name: "o/r" },
+    workflow_run: { id: 5, event: "pull_request", conclusion: "failure", run_attempt: 1, head_sha: "abc", pull_requests: [{ number: 7 }], ...over.run },
+    ...over.top,
+  });
+  async function sign(raw, secret = SECRET) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
+    return `sha256=${[...mac].map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+  }
+  async function post(payload, { event = "workflow_run", signature, e = genv } = {}) {
+    const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
+    const headers = { "X-GitHub-Event": event, "X-Hub-Signature-256": signature ?? (await sign(raw)) };
+    return worker.fetch(new Request("https://webhook.test/github", { method: "POST", headers, body: raw }), e);
+  }
+  const PR_BODY = `## Summary\nx\n\n## Evidence\n- https://www.notion.so/Foo-${PAGE_A}?v=9\n- https://app.notion.com/p/${PAGE_B}\n\n## Other\nhttps://www.notion.so/${"2".repeat(32)}`;
+  function github({ evidenceConclusion = "failure", statuses = { [PAGE_A]: "Approved", [PAGE_B]: "Approved" }, notionStatus = 200,
+    pull = {}, rerunStatus = 201 } = {}) {
+    mockFetch((url) => {
+      if (url.startsWith("https://api.notion.com/")) {
+        const id = url.split("/").pop();
+        return new Response(JSON.stringify({ properties: { Status: { type: "status", status: { name: statuses[id] ?? "Not started" } } } }), { status: notionStatus });
+      }
+      if (/\/pulls\/\d+$/.test(url)) return Response.json({ state: "open", draft: false, head: { sha: "abc" }, body: PR_BODY, ...pull });
+      if (url.includes("/actions/runs/5/jobs")) return Response.json({ jobs: [{ id: 50, name: "pipeline / Tests", conclusion: "failure" }, { id: 51, name: EVIDENCE, conclusion: evidenceConclusion }] });
+      if (url.endsWith("/rerun")) return new Response(null, { status: rerunStatus });
+      return new Response(null, { status: 204 });
+    });
+  }
+  const reruns = () => calls.filter((c) => c.url.endsWith("/rerun"));
+  const logged = async (fn) => {
+    const lines = [];
+    const orig = console.log;
+    console.log = (l) => lines.push(l);
+    try { await fn(); } finally { console.log = orig; }
+    return lines.map((l) => JSON.parse(l));
+  };
+
+  test("refuses a missing, malformed or wrong signature and a missing secret, touching nothing", async () => {
+    github();
+    const raw = JSON.stringify(body());
+    assert.equal((await worker.fetch(new Request("https://webhook.test/github", { method: "POST", body: raw }), genv)).status, 401);
+    assert.equal((await post(raw, { signature: "sha256=zz" })).status, 401);
+    assert.equal((await post(raw, { signature: await sign(raw, "other") })).status, 401);
+    assert.equal((await post(raw, { e: { ...genv, GITHUB_WEBHOOK_SECRET: "" }, signature: await sign(raw) })).status, 401);
+    assert.equal(calls.length, 0);
+  });
+
+  test("the Notion route does not accept a GitHub signature and /github does not accept the header secret", async () => {
+    github();
+    const res = await worker.fetch(new Request("https://webhook.test/github", { method: "POST", headers: { "X-Webhook-Secret": "s3cret" }, body: "{}" }), genv);
+    assert.equal(res.status, 401);
+  });
+
+  test("ping and non-matching events answer 200 and do nothing", async () => {
+    github();
+    assert.equal((await post({ zen: "x" }, { event: "ping" })).status, 200);
+    for (const payload of [
+      body({ top: { action: "requested" } }),
+      body({ run: { event: "push" } }),
+      body({ run: { conclusion: "success" } }),
+    ]) assert.equal((await post(payload)).status, 200);
+    assert.equal((await post(body(), { event: "pull_request" })).status, 200);
+    assert.equal(calls.length, 0);
+  });
+
+  test("failed evidence job and every linked evidence approved: re-runs only that job", async () => {
+    github();
+    const res = await post(body());
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { status: "rerun", repo: "o/r", pr: 7, run: 5, job: 51 });
+    assert.deepEqual(reruns().map((c) => [c.url, c.init.method]), [["https://api.github.com/repos/o/r/actions/jobs/51/rerun", "POST"]]);
+    const notion = calls.filter((c) => c.url.startsWith("https://api.notion.com/")).map((c) => c.url.split("/").pop());
+    assert.deepEqual(notion, [PAGE_A, PAGE_B]);
+  });
+
+  test("evidence still pending: nothing is re-run", async () => {
+    github({ statuses: { [PAGE_A]: "Approved", [PAGE_B]: "In review" } });
+    const lines = await logged(async () => assert.equal((await post(body())).status, 200));
+    assert.equal(reruns().length, 0);
+    assert.equal(lines[0].status, "evidence pending");
+  });
+
+  test("the approved status property and value are configurable", async () => {
+    github({ statuses: { [PAGE_A]: "Done", [PAGE_B]: "Done" } });
+    await post(body(), { e: { ...genv, NOTION_APPROVED_STATUS: "Done" } });
+    assert.equal(reruns().length, 1);
+  });
+
+  test("evidence job that did not fail: nothing is re-run and Notion is not read", async () => {
+    github({ evidenceConclusion: "success" });
+    assert.equal((await post(body())).status, 200);
+    assert.equal(reruns().length, 0);
+    assert.ok(!calls.some((c) => c.url.startsWith("https://api.notion.com/")));
+  });
+
+  test("a run above the attempt limit is left alone without any lookup", async () => {
+    github();
+    assert.equal((await post(body({ run: { run_attempt: 4 } }))).status, 200);
+    assert.equal(calls.length, 0);
+    await post(body({ run: { run_attempt: 3 } }));
+    assert.equal(reruns().length, 1);
+  });
+
+  test("a Notion error: nothing is re-run, 200 is returned and the failure is logged", async () => {
+    github({ notionStatus: 500 });
+    const lines = await logged(async () => assert.equal((await post(body())).status, 200));
+    assert.equal(reruns().length, 0);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].status, "failed");
+    assert.match(lines[0].detail, /notion page lookup: 500/);
+  });
+
+  test("a refused re-run still answers 200", async () => {
+    github({ rerunStatus: 403 });
+    assert.equal((await post(body())).status, 200);
+  });
+
+  test("a PR that moved on, closed or draft is left alone", async () => {
+    for (const pull of [{ head: { sha: "newer" } }, { state: "closed" }, { draft: true }]) {
+      github({ pull });
+      await post(body());
+    }
+    assert.equal(reruns().length, 0);
+  });
+
+  test("evidencePageIds reads only the Evidence section, Notion links, path ids, no duplicates", () => {
+    assert.deepEqual(evidencePageIds(PR_BODY, "Evidence"), [PAGE_A, PAGE_B]);
+    assert.deepEqual(evidencePageIds("### evidence\nhttps://github.com/x/" + PAGE_A + "\nhttps://notion.so/a-" + PAGE_B + ")\nhttps://notion.so/" + PAGE_B, "Evidence"), [PAGE_B]);
+    assert.deepEqual(evidencePageIds("no section", "Evidence"), []);
+    assert.deepEqual(evidencePageIds(null, "Evidence"), []);
+  });
 });
