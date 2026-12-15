@@ -34,9 +34,9 @@ flowchart LR
 | `VERSION` | var | Set by the deploy on a release (e.g. `1.1.0-wd`); returned in the `X-Worker-Version` header |
 | `NOTION_PR_PROPERTY` | var | Optional, targeted re-run only: name of the page's URL property that holds the pull request link |
 | `GITHUB_WEBHOOK_SECRET` | secret | Optional, `/github` route only: the secret of the GitHub webhook, used to verify `X-Hub-Signature-256` |
-| `EVIDENCE_SECTION` | var | `/github` route only: heading of the PR description section that links the evidence pages. Default `Evidence` |
+| `EVIDENCE_SECTION` | var | `/github` route only: heading of the PR description section that links the evidence pages. Default `Evidence`; this deployment sets `Evidências` in `wrangler.toml` |
 | `NOTION_STATUS_PROPERTY` | var | `/github` route only: status (or select) property of the evidence page. Default `Status` |
-| `NOTION_APPROVED_STATUS` | var | `/github` route only: value that counts as approved. Default `Approved` |
+| `NOTION_APPROVED_STATUS` | var | `/github` route only: value that counts as approved. Default `Approved`; this deployment sets `Aprovada` in `wrangler.toml` |
 
 The target workflow needs `workflow_dispatch:` in its `on:`.
 
