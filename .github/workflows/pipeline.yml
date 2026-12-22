@@ -1,6 +1,6 @@
 name: pipeline
 
-# One graph per PR: Verify (title, actionlint, workflow audit, secret scan) -> Tests -> Result -> Self-update (PR only). Result is the
+# One graph per PR: Verify (title, actionlint, workflow audit, secret scan, dependency review) -> Tests -> Result -> Self-update (PR only). Result is the
 # one job to require (`pipeline / Result`). pr.yml calls this file on a PR that is ready for review and
 # deploy.yml as its `ci` box, on every push to main.
 # Label is beside the graph: it only tags the PR with the worker labels, so it never gates it.
@@ -51,6 +51,17 @@ jobs:
       - name: Secret scan
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && github.event_name == 'pull_request' }}
         uses: Kings-Platform/KingsActions/actions/gitleaks@v2
+
+      - name: Dependency review
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development, unknown
+          license-check: false
+          # The scorecard asks a third-party service, whose failure would fail the PR.
+          show-openssf-scorecard: false
+          show-patched-versions: true
 
   tests:
     name: Tests
