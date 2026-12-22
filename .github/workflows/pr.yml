@@ -24,3 +24,11 @@ jobs:
       contents: read
       pull-requests: write
     uses: ./.github/workflows/pipeline.yml
+
+  # Beside the pipeline and never a required check: a drawing that fails must not hold a merge.
+  actions-flow-diff:
+    if: ${{ github.event.pull_request.draft != true }}
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: Kings-Platform/KingsActions/.github/workflows/actions-flow-diff.yml@v2
