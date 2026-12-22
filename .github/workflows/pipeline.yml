@@ -59,6 +59,8 @@ jobs:
           fail-on-severity: high
           fail-on-scopes: runtime, development, unknown
           license-check: false
+          # The scorecard asks a third-party service, whose failure would fail the PR.
+          show-openssf-scorecard: false
           show-patched-versions: true
 
   tests:

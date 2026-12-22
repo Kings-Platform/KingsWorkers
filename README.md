@@ -120,14 +120,8 @@ gitleaks git --redact --log-opts="--text --remerge-diff origin/main..HEAD" .
 
 [`dependency-review-action`](https://github.com/actions/dependency-review-action) reads only what the
 PR adds or changes, and only high and critical vulnerabilities fail, in any scope (runtime,
-development or unknown): a CI-only tool also runs with the repository's token.
-
-- **Catches:** an exact version (`==`), a range whose versions are all vulnerable, `package-lock.json`,
-  `uv.lock`, an action used by tag (`@v40` or `@v40.0.0`)
-- **Does not see:** a dependency with no version, an open range (`>=x`), an action pinned by SHA
-
-When it is red, move to the patched version shown in the job summary. No input covers a false alarm or
-an accepted risk: talk to the owner.
+development or unknown). What it catches, what it misses and what to do when it is red are in the
+[KingsActions README](https://github.com/Kings-Platform/KingsActions#a-red-dependency-review).
 
 ## Author
 
