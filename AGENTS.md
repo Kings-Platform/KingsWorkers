@@ -12,7 +12,7 @@
 - Segredo **só** via `wrangler secret put` (no Worker) ou secret do repo (no CI), nunca em arquivo. Valor não secreto vai em `[vars]` ou em Variable do repo.
 - Comentário só pro porquê técnico não óbvio — sem citar sessão, doc ou ticket.
 - `permissions` mínimo por job; action de terceiro fixada por hash com comentário da versão; de primeira parte (`actions/*`, `Kings-Platform/*`) na major mais recente.
-- CI roda `workflow-audit` (zizmor) em `min-severity: low`.
+- CI roda `workflow-audit` (zizmor) em `min-severity: low` e `gitleaks` nos commits do PR.
 
 ## Versionamento
 
