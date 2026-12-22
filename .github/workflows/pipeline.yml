@@ -88,13 +88,16 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
 
-  # Never a required check: a PR of the Kings Agent that only touches `.github/` merges itself after Result.
+  # Never a required check: a PR of the Kings Agent that only touches `.github/workflows/` merges itself after Result.
   self-update:
     name: Self-update
     needs: [result]
     if: ${{ !cancelled() && needs.result.result == 'success' && github.event_name == 'pull_request' }}
     permissions: {}
     uses: Kings-Platform/KingsActions/.github/workflows/self-update.yml@v2
+    with:
+      # `.github/scripts/` holds the code that releases the workers, so a change there waits for a review.
+      workflows-only: true
     secrets:
       actions-bot-private-key: ${{ secrets.actions-bot-private-key }}
 

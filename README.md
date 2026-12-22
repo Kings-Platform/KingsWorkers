@@ -102,7 +102,7 @@ Every PR that is ready for review runs [`pr.yml`](.github/workflows/pr.yml), whi
 [`pipeline.yml`](.github/workflows/pipeline.yml); nothing runs on a draft. `Verify` (the release type in the
 title, actionlint and [zizmor](https://docs.zizmor.sh) with `min-severity: low`, both through actions of
 KingsActions), then `Tests` (the tests of every worker and the release suffix check), then `Result`,
-the one check to require (`pipeline / Result`). After it, `Self-update` merges a PR of the Kings Agent that only touches `.github/` and asks for no release. A separate `Label` job adds the worker labels and never gates the PR. Neither does `actions-flow-diff`, which
+the one check to require (`pipeline / Result`). After it, `Self-update` merges a PR of the Kings Agent that only touches `.github/workflows/` and asks for no release. A separate `Label` job adds the worker labels and never gates the PR. Neither does `actions-flow-diff`, which
 comments a drawing of the workflows the PR changes.
 [`title-recheck.yml`](.github/workflows/title-recheck.yml) re-runs `Verify` when a title edit or a
 label change flips the title verdict.
