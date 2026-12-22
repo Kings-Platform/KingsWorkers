@@ -24,6 +24,8 @@ jobs:
       contents: read
       pull-requests: write
     uses: ./.github/workflows/pipeline.yml
+    secrets:
+      actions-bot-private-key: ${{ secrets.KINGS_ACTIONS_BOT_PRIVATE_KEY }}
 
   # Beside the pipeline and never a required check: a drawing that fails must not hold a merge.
   actions-flow-diff:

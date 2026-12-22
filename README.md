@@ -37,7 +37,7 @@ shared across projects. One folder per worker, each one deployed on its own.
 |---|---|
 | `workers/<name>/` | One worker: `src/`, `test/`, `wrangler.toml`, `package.json` and its own README |
 | `shared/` | Helpers reused by more than one worker. Not created until a second worker needs one |
-| `.github/workflows/` | `pr.yml` (runs `pipeline.yml` on a PR that is ready for review, and `actions-flow-diff` of KingsActions beside it) and `pipeline.yml` (the graph: `Verify`, `Tests`, `Result`, plus the `Label` job that adds one label per worker), `title-recheck.yml` (re-runs the title check after an edit) and `deploy.yml` (deploys and releases the changed workers) |
+| `.github/workflows/` | `pr.yml` (runs `pipeline.yml` on a PR that is ready for review, and `actions-flow-diff` of KingsActions beside it) and `pipeline.yml` (the graph: `Verify`, `Tests`, `Result`, then `Self-update`, plus the `Label` job that adds one label per worker), `title-recheck.yml` (re-runs the title check after an edit) and `deploy.yml` (deploys and releases the changed workers) |
 | `RELEASES.md` | Current release of each worker, updated by the deploy |
 | `.github/scripts/` | Scripts used by the workflows |
 
@@ -102,7 +102,7 @@ Every PR that is ready for review runs [`pr.yml`](.github/workflows/pr.yml), whi
 [`pipeline.yml`](.github/workflows/pipeline.yml); nothing runs on a draft. `Verify` (the release type in the
 title, actionlint and [zizmor](https://docs.zizmor.sh) with `min-severity: low`, both through actions of
 KingsActions), then `Tests` (the tests of every worker and the release suffix check), then `Result`,
-the one check to require (`pipeline / Result`). A separate `Label` job adds the worker labels and never gates the PR. Neither does `actions-flow-diff`, which
+the one check to require (`pipeline / Result`). After it, `Self-update` merges a PR of the Kings Agent that only touches `.github/` and asks for no release. A separate `Label` job adds the worker labels and never gates the PR. Neither does `actions-flow-diff`, which
 comments a drawing of the workflows the PR changes.
 [`title-recheck.yml`](.github/workflows/title-recheck.yml) re-runs `Verify` when a title edit or a
 label change flips the title verdict.
