@@ -1,12 +1,16 @@
 name: pipeline
 
-# One graph per PR: Verify (title, actionlint, workflow audit) -> Tests -> Result. Result is the
+# One graph per PR: Verify (title, actionlint, workflow audit) -> Tests -> Result -> Self-update (PR only). Result is the
 # one job to require (`pipeline / Result`). pr.yml calls this file on a PR that is ready for review and
 # deploy.yml as its `ci` box, on every push to main.
 # Label is beside the graph: it only tags the PR with the worker labels, so it never gates it.
 
 on:
   workflow_call:
+    secrets:
+      actions-bot-private-key:
+        description: "Private key of the Kings Actions Bot, for the Self-update job of a PR"
+        required: false
 
 permissions: {}
 
@@ -83,6 +87,16 @@ jobs:
         uses: Kings-Platform/KingsActions/actions/jobs-result@v2
         with:
           needs: ${{ toJSON(needs) }}
+
+  # Never a required check: a PR of the Kings Agent that only touches `.github/` merges itself after Result.
+  self-update:
+    name: Self-update
+    needs: [result]
+    if: ${{ !cancelled() && needs.result.result == 'success' && github.event_name == 'pull_request' }}
+    permissions: {}
+    uses: Kings-Platform/KingsActions/.github/workflows/self-update.yml@v2
+    secrets:
+      actions-bot-private-key: ${{ secrets.actions-bot-private-key }}
 
   label:
     name: Label
