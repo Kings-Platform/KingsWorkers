@@ -64,7 +64,7 @@ and on demand (`workflow_dispatch`, optional worker name), as `ci` → `release`
 
 | Job | What it does |
 |---|---|
-| `ci` | `pipeline.yml` on the pushed commit (the title and label steps only run on a PR); a failing check never deploys |
+| `ci` | `pipeline.yml` on the pushed commit (the title, secret scan and label steps only run on a PR); a failing check never deploys |
 | `release` | Reads the release type first, lists the worker folders touched by the push ([`changed_workers.py`](.github/scripts/changed_workers.py)) and computes each one's next version. It tags nothing |
 | `deploy` | One matrix job per worker: `npx wrangler deploy`, then the tag and the GitHub release. They come after the deploy so a tagged version is always the live one; a worker is deployed even without a release type |
 | `releases-file` | One bot commit with the `RELEASES.md` rows of the workers released on that commit |
@@ -100,7 +100,8 @@ number comes first, which every tool accepts, and the suffix keeps one sequence 
 
 Every PR that is ready for review runs [`pr.yml`](.github/workflows/pr.yml), which calls the graph in
 [`pipeline.yml`](.github/workflows/pipeline.yml); nothing runs on a draft. `Verify` (the release type in the
-title, actionlint and [zizmor](https://docs.zizmor.sh) with `min-severity: low`, both through actions of
+title, actionlint, [zizmor](https://docs.zizmor.sh) with `min-severity: low` and a
+[gitleaks](https://github.com/gitleaks/gitleaks) secret scan of the PR's commits, all through actions of
 KingsActions), then `Tests` (the tests of every worker and the release suffix check), then `Result`,
 the one check to require (`pipeline / Result`). After it, `Self-update` merges a PR of the Kings Agent that only touches `.github/workflows/` and asks for no release. A separate `Label` job adds the worker labels and never gates the PR. Neither does `actions-flow-diff`, which
 comments a drawing of the workflows the PR changes.
@@ -112,6 +113,7 @@ Locally:
 for d in workers/*/; do (cd "$d" && npm test); done
 actionlint
 zizmor --offline --min-severity low .
+gitleaks git --redact --log-opts="--text --remerge-diff origin/main..HEAD" .
 ```
 
 ## Author
