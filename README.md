@@ -9,7 +9,10 @@ that any project can use. Each one has its own folder, version and deploy.
 
 ## Requirements
 
-Node.js 24, and a Cloudflare account to deploy.
+| Requirement | When |
+|---|---|
+| Node.js 24 | Always |
+| Cloudflare account | To deploy |
 
 ## Use a worker
 
@@ -34,7 +37,6 @@ Then set its secrets and deploy it, as in [its setup](workers/webhook-dispatch/R
 | [webhook-dispatch](workers/webhook-dispatch/README.md) | Starts GitHub workflows from any webhook |
 
 The current version of each one is in [RELEASES.md](RELEASES.md).
-To add one, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Author
 
