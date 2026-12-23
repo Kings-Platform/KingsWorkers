@@ -34,6 +34,7 @@ Then set its secrets and deploy it, as in [its setup](workers/webhook-dispatch/R
 | [webhook-dispatch](workers/webhook-dispatch/README.md) | Starts GitHub workflows from any webhook |
 
 The current version of each one is in [RELEASES.md](RELEASES.md).
+To add one, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Author
 
