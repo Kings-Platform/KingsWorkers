@@ -7,11 +7,11 @@ name: pr
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 concurrency:
   group: pr-${{ github.workflow }}-${{ github.ref }}
-  # A newer push of a PR replaces its run in progress.
+  # A newer push replaces the run, turning the PR into a draft stops it, and marking it ready starts over.
   cancel-in-progress: true
 
 permissions: {}
