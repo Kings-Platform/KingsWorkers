@@ -37,6 +37,8 @@ jobs:
           title: ${{ github.event.pull_request.title }}
           live-title: 'true'
           pr-number: ${{ github.event.pull_request.number }}
+          # Only a merge into these branches makes a version: a PR into any other needs no type.
+          version-branches: main
 
       - name: Workflow lint
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
