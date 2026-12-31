@@ -1,5 +1,6 @@
 # KingsWorkers
 
+[![CI](https://img.shields.io/github/actions/workflow/status/Kings-Platform/KingsWorkers/deploy.yml?branch=main&event=push&label=CI)](https://github.com/Kings-Platform/KingsWorkers/actions/workflows/deploy.yml?query=branch%3Amain)
 ![JavaScript](https://img.shields.io/badge/language-JavaScript-blue?logo=javascript)
 ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-F38020?logo=cloudflare&logoColor=white)
 [![License](https://img.shields.io/badge/license-GPL--3.0-brightgreen)](./LICENSE)
